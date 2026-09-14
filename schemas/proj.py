@@ -12,11 +12,11 @@ class RoleUserModel(BaseModel):
 	user: Optional[UserMainModel] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class RoleModel(BaseModel):
 	id: int
-	project_id: Optional[int] = None
+	team_id: Optional[int] = None
 	name: Optional[str] = None
 	description: Optional[str] = None
 	icon: Optional[str] = None
@@ -26,7 +26,21 @@ class RoleModel(BaseModel):
 	created_at: Optional[datetime] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
+
+
+class TeamModel(BaseModel):
+	roles: List[RoleModel] = Field(default_factory=list)
+	id: int
+	name: str
+	description: Optional[str] = None
+	status: int
+	created_by: int
+	created_at: Optional[datetime] = None
+	updated_at: Optional[datetime] = None
+	deleted_at: Optional[datetime] = None
+
+	model_config = {'from_attributes': True}
 
 
 class MilestoneModel(BaseModel):
@@ -43,7 +57,7 @@ class MilestoneModel(BaseModel):
 	created_at: Optional[datetime] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class ProjectModel(BaseModel):
 	id: int
@@ -61,20 +75,20 @@ class ProjectModel(BaseModel):
 	wallet: Optional[WalletModel] = None
 	milestones: Optional[List[MilestoneModel]] = None
 	creator: Optional[UserMainModel] = None
-	roles: Optional[List[RoleModel]] = None
+	teams: List[TeamModel] = Field(default_factory=list)
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 
-class CreateProjectRoleModel(BaseModel):
+class CreateTeamRoleModel(BaseModel):
 	name: str
 	fee: float
 	description: Optional[str] = None
 	icon: Optional[str] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class CreateProjectModel(BaseModel):
 	currency_id: int
@@ -83,10 +97,9 @@ class CreateProjectModel(BaseModel):
 	end_date: str
 	total_fee: float
 	description: Optional[str] = None
-	roles: List[CreateProjectRoleModel] = Field(default_factory=list, description="List of roles to be created with the project")
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class UpdateProjectModel(BaseModel):
 	name: Optional[str] = None
@@ -94,7 +107,7 @@ class UpdateProjectModel(BaseModel):
 	description: Optional[str] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 
 class ProjectResponseModel(BaseModel):
@@ -103,17 +116,17 @@ class ProjectResponseModel(BaseModel):
 	data: Optional[ProjectModel] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class CreateRoleModel(BaseModel):
-	project_id: int
+	team_id: int
 	name: str
 	fee: float
 	description: Optional[str] = None
 	icon: Optional[str] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class UpdateRoleModel(BaseModel):
 	name: Optional[str] = None
@@ -122,14 +135,14 @@ class UpdateRoleModel(BaseModel):
 	icon: Optional[str] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class CreateMultipleRoleModel(BaseModel):
-	project_id: int
-	roles: List[CreateProjectRoleModel] = Field(default_factory=list, description="List of roles to be created with the project")
+	team_id: int
+	roles: List[CreateTeamRoleModel] = Field(default_factory=list, description="List of roles to be created with the team")
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class RoleResponseModel(BaseModel):
 	status: bool
@@ -137,7 +150,7 @@ class RoleResponseModel(BaseModel):
 	data: Optional[RoleModel] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class MultipleRoleResponseModel(BaseModel):
 	status: bool
@@ -145,7 +158,7 @@ class MultipleRoleResponseModel(BaseModel):
 	data: Optional[List[RoleModel]] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class CreateMilestoneModel(BaseModel):
 	project_id: int
@@ -157,7 +170,7 @@ class CreateMilestoneModel(BaseModel):
 	assigned_to: Optional[int] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class UpdateMilestoneModel(BaseModel):
 	name: Optional[str] = None
@@ -168,7 +181,7 @@ class UpdateMilestoneModel(BaseModel):
 	assigned_to: Optional[int] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class MilestoneResponseModel(BaseModel):
 	status: bool
@@ -176,7 +189,7 @@ class MilestoneResponseModel(BaseModel):
 	data: Optional[MilestoneModel] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class AddUserToRoleModel(BaseModel):
 	user_id: int
@@ -184,13 +197,13 @@ class AddUserToRoleModel(BaseModel):
 	invite_id: Optional[int] = 0
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 
 class InviteModel(BaseModel):
 	id: int
 	user_id: Optional[int] = None
-	project_id: Optional[int] = None
+	team_id: Optional[int] = None
 	role_id: Optional[int] = None
 	email: Optional[str] = None
 	full_name: Optional[str] = None
@@ -198,11 +211,11 @@ class InviteModel(BaseModel):
 	status: Optional[int] = None
 	sent_by: Optional[int] = None
 	created_at: Optional[datetime] = None
-	project: Optional[ProjectModel] = None
+	team: Optional[TeamModel] = None
 	role: Optional[RoleModel] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class InviteResponseModel(BaseModel):
 	status: bool
@@ -210,26 +223,45 @@ class InviteResponseModel(BaseModel):
 	data: Optional[InviteModel] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class SendInviteModel(BaseModel):
-	project_id: int
+	team_id: int
 	role_id: int
 	email: EmailStr
 	full_name: Optional[str] = None
 	message: Optional[str] = None
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class AcceptInviteModel(BaseModel):
 	invite_id: int
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
 
 class RejectInviteModel(BaseModel):
 	invite_id: int
 
 	class Config:
-		orm_mode = True
+		from_attributes = True
+
+class CreateTeamModel(BaseModel):
+	roles: List[CreateTeamRoleModel] = Field(default_factory=list)
+	name: str = Field(..., min_length=1, max_length=200)
+	description: Optional[str] = None
+
+
+class UpdateTeamModel(BaseModel):
+	name: Optional[str] = Field(None, min_length=1, max_length=200)
+	description: Optional[str] = None
+	status: Optional[int] = Field(None, ge=0, le=1)
+
+
+class TeamResponseModel(BaseModel):
+	status: bool
+	message: str
+	data: Optional[TeamModel] = None
+
+	model_config = {'from_attributes': True}

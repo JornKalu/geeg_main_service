@@ -21,7 +21,7 @@ from routers.miscellaneous import globe
 from routers.authentication import auth
 from routers.user import pro
 from routers.user import list
-from routers.project import man
+from routers.project import man, tea
 from routers.transaction import wall
 from routers.transaction import ban
 from routers.transaction import trans
@@ -34,6 +34,7 @@ app.include_router(auth.router)
 app.include_router(pro.router)
 app.include_router(list.router)
 app.include_router(man.router)
+app.include_router(tea.router)
 app.include_router(wall.router)
 app.include_router(ban.router)
 app.include_router(trans.router)

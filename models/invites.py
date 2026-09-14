@@ -11,7 +11,7 @@ class Invite(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     user_id = Column(BigInteger, ForeignKey("users.id"), nullable=True) # Null if the person isn't a user yet
-    project_id = Column(BigInteger, ForeignKey("projects.id"), nullable=False)
+    team_id = Column(BigInteger, ForeignKey("teams.id"), nullable=False)
     role_id = Column(BigInteger, ForeignKey("roles.id"), nullable=False)
     email = Column(String(255), nullable=False)
     full_name = Column(String(150), nullable=True)
@@ -22,10 +22,7 @@ class Invite(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 
-    project = relationship(
-        "Project",
-        back_populates="invites"
-    )
+    team = relationship("Team", back_populates="invites")
 
     role = relationship(
         "Role",
@@ -33,10 +30,10 @@ class Invite(Base):
     )
 
 
-def create_invite(db: Session, project_id: int, role_id: int, email: str, sent_by: int, full_name: str = None, message: str = None, user_id: int = None, status: int = 0, commit: bool = False):
+def create_invite(db: Session, team_id: int, role_id: int, email: str, sent_by: int, full_name: str = None, message: str = None, user_id: int = None, status: int = 0, commit: bool = False):
     invite = Invite(
         user_id=user_id,
-        project_id=project_id,
+        team_id=team_id,
         role_id=role_id,
         email=email,
         full_name=full_name,
@@ -88,19 +85,19 @@ def force_delete_invite(db: Session, id: int = 0, commit: bool = False):
 
 
 def get_single_invite_by_id(db: Session, id: int = 0):
-    return db.query(Invite).options(selectinload(Invite.project), selectinload(Invite.role)).filter_by(id=id).first()
+    return db.query(Invite).options(selectinload(Invite.team), selectinload(Invite.role)).filter_by(id=id).first()
 
 def get_just_single_invite_by_id(db: Session, id: int = 0):
     return db.query(Invite).filter_by(id=id).first()
 
 def get_invites(db: Session, filters: Dict = {}):
-    query = db.query(Invite).options(selectinload(Invite.project), selectinload(Invite.role)).filter(Invite.deleted_at == None)
+    query = db.query(Invite).options(selectinload(Invite.team), selectinload(Invite.role)).filter(Invite.deleted_at == None)
     
     if 'user_id' in filters:
-        query = query.filter_by(project_id=filters['user_id'])
+        query = query.filter_by(user_id=filters['user_id'])
         
-    if 'project_id' in filters:
-        query = query.filter_by(project_id=filters['project_id'])
+    if 'team_id' in filters:
+        query = query.filter_by(team_id=filters['team_id'])
         
     if 'email' in filters:
         query = query.filter_by(email=filters['email'])
@@ -115,15 +112,15 @@ def get_invites(db: Session, filters: Dict = {}):
 
 
 # --- Utility ---
-def get_invite_by_email_and_project(db: Session, email: str, project_id: int):
+def get_invite_by_email_and_team(db: Session, email: str, team_id: int):
     """
-    Check if an invite already exists for this email on this project.
+    Check if an invite already exists for this email on this team.
     """
     return db.query(
         db.query(Invite.id)
         .filter(
             Invite.email == email,
-            Invite.project_id == project_id,
+            Invite.team_id == team_id,
             Invite.deleted_at.is_(None)
         )
         .exists()

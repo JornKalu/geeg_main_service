@@ -7,6 +7,7 @@ from database.db import Base, get_laravel_datetime
 
 from .projects import Project
 from .roles import Role
+from .projects_teams import ProjectTeam
 from .roles_users import Role_User
 from .transactions import Transaction
 
@@ -48,7 +49,7 @@ class User(Base):
 
     projects = relationship(
         "Project",
-        primaryjoin="and_(Project.deleted_at.is_(None), or_(User.id == Project.created_by, User.id.in_(select(Role_User.user_id).join(Role, Role_User.role_id == Role.id).where(Role.project_id == Project.id))))",
+        primaryjoin="and_(Project.deleted_at.is_(None), or_(User.id == Project.created_by, User.id.in_(select(Role_User.user_id).join(Role, Role_User.role_id == Role.id).join(ProjectTeam, ProjectTeam.team_id == Role.team_id).where(ProjectTeam.project_id == Project.id, ProjectTeam.status == 1, ProjectTeam.deleted_at.is_(None), Role.status == 1, Role.deleted_at.is_(None), Role_User.status == 1, Role_User.deleted_at.is_(None)))))",
         viewonly=True,
         lazy="selectin"
     )
@@ -61,13 +62,16 @@ class User(Base):
                 or_(
                     Project.created_by == id,
                     Project.id.in_(
-                        select(Role.project_id)
+                        select(ProjectTeam.project_id)
+                        .join(Role, Role.team_id == ProjectTeam.team_id)
                         .join(Role_User, Role_User.role_id == Role.id)
                         .where(
                             Role_User.user_id == id,
                             Role_User.deleted_at.is_(None),
                             Role_User.status == 1,
                             Role.deleted_at.is_(None),
+                            ProjectTeam.status == 1,
+                            ProjectTeam.deleted_at.is_(None),
                             Role.status == 1
                         )
                     )

@@ -1,33 +1,15 @@
 from typing import Dict, List, Any
 from sqlalchemy.orm import Session
-from database.model import create_project, update_project, delete_project, get_single_project_by_id, get_just_single_project_by_id, get_projects, create_wallet, create_role, update_role, delete_role, get_single_role_by_id, get_just_single_role_by_id, get_roles, create_role_user, check_user_has_role, create_milestone, update_milestone, delete_milestone, get_single_milestone_by_id, get_milestones, create_invite, update_invite, delete_invite, get_single_invite_by_id, get_invites, get_invite_by_email_and_project, get_single_user_by_email, get_just_single_user_by_id, get_just_single_invite_by_id, get_role_ids_from_roles_users_by_user_id, get_project_ids_from_roles_using_role_ids, get_roles_fee_sum
+from database.model import create_project, update_project, delete_project, get_single_project_by_id, get_just_single_project_by_id, get_projects, create_wallet, create_role, update_role, delete_role, get_single_role_by_id, get_just_single_role_by_id, get_roles, create_role_user, check_user_has_role, create_milestone, update_milestone, delete_milestone, get_single_milestone_by_id, get_milestones, create_invite, update_invite, delete_invite, get_single_invite_by_id, get_invites, get_invite_by_email_and_team, get_single_user_by_email, get_just_single_user_by_id, get_just_single_invite_by_id, get_role_ids_from_roles_users_by_user_id, get_teams_ids_from_roles_using_role_ids, get_roles_fee_sum, get_project_ids_from_teams_using_team_ids, create_team, update_team, delete_team, get_single_team_by_id, get_just_single_team_by_id, get_teams_by_creator, get_teams, create_project_team, count_projects_teams
 from modules.utils.tools import process_schema_dictionary, process_date_string
 from modules.messaging.email import e_notification
 from fastapi_pagination.ext.sqlalchemy import paginate
 
-def extract_roles_total_fee(roles: List[Dict[str, Any]]):
-	total_fee = 0
-	if len(roles) > 0:
-		for i in range(len(roles)):
-			total_fee = total_fee + roles[i]['fee']
-	return total_fee
-
-def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, roles: List[Dict[str, Any]] = []):
+def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None):
 	start_date = process_date_string(date_str=start_date)
 	end_date = process_date_string(date_str=end_date)
-	total_role_fee = extract_roles_total_fee(roles=roles)
-	if total_role_fee > 0:
-		if total_fee < total_role_fee:
-			return {
-				'status': False,
-				'message': f"Total project fee '{total_fee}' can not be lower than total role fee '{total_role_fee}'",
-				'data': None,
-			}
 	project = create_project(db=db, currency_id=currency_id, name=name, start_date=start_date, end_date=end_date, created_by=created_by, total_fee=total_fee, description=description, status=1)
 	create_wallet(db=db, currency_id=currency_id, project_id=project.id, status=1)
-	if len(roles) > 0:
-		for i in range(len(roles)):
-			create_role(db=db, project_id=project.id, name=roles[i]['name'], fee=roles[i]['fee'], description=roles[i]['description'], icon=roles[i]['icon'], status=1)
 	return {
 		'status': True,
 		'message': 'Success',
@@ -42,13 +24,6 @@ def update_existing_project(db: Session, id: int=0, values: Dict={}):
 			'message': 'Success',
 		}
 	values = process_schema_dictionary(info=values)
-	if 'total_fee' in values:
-		project_role_fees = get_roles_fee_sum(db=db, filters={'project_id': id, 'status': 1})
-		if project_role_fees > values['total_fee']:
-			return {
-				'status': False,
-				'message': 'Total fee cannot be lower than total role fees',
-			}
 	update_project(db=db, id=id, values=values)
 	return {
 		'status': True,
@@ -63,10 +38,13 @@ def delete_existing_project(db: Session, id: int=0):
 	}
 
 def retrieve_projects(db: Session, filters: Dict={}, user_id: int=0, active: int = 0):
+	filters = dict(filters)
 	if active == 1:
+		filters['ids'] = []
 		role_ids = get_role_ids_from_roles_users_by_user_id(db=db, user_id=user_id)
 		if len(role_ids) > 0:
-			project_ids = get_project_ids_from_roles_using_role_ids(db=db, role_ids=role_ids)
+			team_ids = get_teams_ids_from_roles_using_role_ids(db=db, role_ids=role_ids)
+			project_ids = get_project_ids_from_teams_using_team_ids(db=db, team_ids=team_ids)
 			if len(project_ids) > 0:
 				filters['ids'] = project_ids
 	elif user_id > 0:
@@ -89,71 +67,52 @@ def retrieve_single_project(db: Session, id: int=0):
 			'data': project
 		}
 
-def insert_new_role(db: Session, user_id: int, project_id: int, name: str, fee: float = 0.0, description: str = None, icon: str = None):
-	project = get_just_single_project_by_id(db=db, id=project_id)
-	if project is None:
+def insert_new_role(db: Session, user_id: int, team_id: int, name: str, fee: float = 0.0, description: str = None, icon: str = None):
+	team = get_just_single_team_by_id(db=db, team_id=team_id)
+	if team is None or team.deleted_at is not None:
 		return {
 			'status': False,
-			'message': 'Project not found',
+			'message': 'Team not found',
 			'data': None
 		}
 	else:
-		if project.created_by != user_id:
+		if team.created_by != user_id:
 			return {
 				'status': False,
-				'message': 'Only project creator can create roles',
+				'message': 'Only team creator can create roles',
 				'data': None
 		}
 		else:
-			roles_total_fee = get_roles_fee_sum(db=db, filters={'project_id': project_id, 'status': 1})
-			roles_total_fee = roles_total_fee + fee
-			if project.total_fee < roles_total_fee:
-				return {
-					'status': False,
-					'message': 'Role amount exceed total project fee',
-					'data': None,
-				}
-			role = create_role(db=db, project_id=project_id, name=name, fee=fee, description=description, icon=icon, status=1)
+			role = create_role(db=db, team_id=team_id, name=name, fee=fee, description=description, icon=icon, status=1)
 			return {
 				'status': True,
 				'message': 'Success',
 				'data': role,
 			}
 
-def insert_multiple_new_role(db: Session, user_id: int, project_id: int, roles: List[Dict[str, Any]]):
-	project = get_just_single_project_by_id(db=db, id=project_id)
-	if project is None:
+def insert_multiple_new_role(db: Session, user_id: int, team_id: int, roles: List[Dict[str, Any]]):
+	team = get_just_single_team_by_id(db=db, team_id=team_id)
+	if team is None or team.deleted_at is not None:
 		return {
 			'status': False,
-			'message': 'Project not found',
+			'message': 'Team not found',
 			'data': None
 		}
 	else:
-		if project.created_by != user_id:
+		if team.created_by != user_id:
 			return {
 				'status': False,
-				'message': 'Only project creator can create roles',
+				'message': 'Only team creator can create roles',
 				'data': None
 		}
 		else:
-			extracted_fee = extract_roles_total_fee(roles=roles)
-			extracted_fee = float(extracted_fee)
-			roles_total_fee = get_roles_fee_sum(db=db, filters={'project_id': project_id, 'status': 1})
-			roles_total_fee = float(roles_total_fee)
-			roles_total_fee = roles_total_fee + extracted_fee
-			if project.total_fee < roles_total_fee:
-				return {
-					'status': False,
-					'message': 'Roles amount exceed total project fee',
-					'data': None,
-				}
 			resp_roles = []
 			if len(roles) > 0:
 				for i in range(len(roles)):
-					new_role = create_role(db=db, project_id=project_id, name=roles[i]['name'], fee=roles[i]['fee'], description=roles[i]['description'], icon=roles[i]['icon'], status=1)
+					new_role = create_role(db=db, team_id=team_id, name=roles[i]['name'], fee=roles[i]['fee'], description=roles[i].get('description'), icon=roles[i].get('icon'), status=1)
 					resp_roles.append(new_role)
 			return {
-				'status': False,
+				'status': True,
 				'message': 'Success',
 				'data': resp_roles,
 			}
@@ -161,23 +120,23 @@ def insert_multiple_new_role(db: Session, user_id: int, project_id: int, roles: 
 
 def update_existing_role(db: Session, user_id: int=0, id: int=0, values: Dict={}):
 	role = get_just_single_role_by_id(db=db, id=id)
-	if role is None:
+	if role is None or role.deleted_at is not None:
 		return {
 			'status': False,
 			'message': 'Role not found',
 		}
 	else:
-		project = get_just_single_project_by_id(db=db, id=role.project_id)
-		if project is None:
+		team = get_just_single_team_by_id(db=db, team_id=role.team_id)
+		if team is None or team.deleted_at is not None:
 			return {
 				'status': False,
-				'message': 'Project not found',
+				'message': 'Team not found',
 			}
 		else:
-			if project.created_by != user_id:
+			if team.created_by != user_id:
 				return {
 					'status': False,
-					'message': 'Only project creator can update roles',
+					'message': 'Only team creator can update roles',
 					'data': None
 				}
 			else:
@@ -190,23 +149,23 @@ def update_existing_role(db: Session, user_id: int=0, id: int=0, values: Dict={}
 
 def delete_existing_role(db: Session, id: int=0, user_id: int = 0):
 	role = get_just_single_role_by_id(db=db, id=id)
-	if role is None:
+	if role is None or role.deleted_at is not None:
 		return {
 			'status': False,
 			'message': 'Role not found',
 		}
 	else:
-		project = get_just_single_project_by_id(db=db, id=role.project_id)
-		if project is None:
+		team = get_just_single_team_by_id(db=db, team_id=role.team_id)
+		if team is None or team.deleted_at is not None:
 			return {
 				'status': False,
-				'message': 'Project not found',
+				'message': 'Team not found',
 			}
 		else:
-			if project.created_by != user_id:
+			if team.created_by != user_id:
 				return {
 					'status': False,
-					'message': 'Only project creator can delete roles',
+					'message': 'Only team creator can delete roles',
 					'data': None
 				}
 			else:
@@ -222,7 +181,7 @@ def retrieve_roles(db: Session, filters: Dict={}):
 
 def retrieve_single_role(db: Session, id: int=0):
 	role = get_single_role_by_id(db=db, id=id)
-	if role is None:
+	if role is None or role.deleted_at is not None:
 		return {
 			'status': False,
 			'message': 'Role not found',
@@ -235,30 +194,30 @@ def retrieve_single_role(db: Session, id: int=0):
 			'data': role
 		}
 
-def add_user_to_role(db: Session, user_id: int=0, role_id: int=0, invite_id: int=0):
-	role = get_just_single_role_by_id(db=db, id=id)
-	if role is None:
+def add_user_to_role(db: Session, actor_id: int, user_id: int=0, role_id: int=0, invite_id: int=0):
+	role = get_just_single_role_by_id(db=db, id=role_id)
+	if role is None or role.deleted_at is not None:
 		return {
 			'status': False,
 			'message': 'Role not found',
 		}
 	else:
-		project = get_just_single_project_by_id(db=db, id=role.project_id)
-		if project is None:
+		team = get_just_single_team_by_id(db=db, team_id=role.team_id)
+		if team is None or team.deleted_at is not None:
 			return {
 				'status': False,
-				'message': 'Project not found',
+				'message': 'Team not found',
 			}
 		else:
-			if project.created_by != user_id:
+			if team.created_by != actor_id:
 				return {
 					'status': False,
-					'message': 'Only project creator can assign roles',
+					'message': 'Only team creator can assign roles',
 					'data': None
 				}
 			else:
-				if check_user_has_role(db=db, user_id=user_id, role_id=role_id) != False:
-					create_role_user(db=db, user_id=user_id, role_id=role_id, status=1)
+				if check_user_has_role(db=db, user_id=user_id, role_id=role_id) == False:
+					create_role_user(db=db, user_id=user_id, role_id=role_id, invite_id=invite_id, status=1)
 				return {
 					'status': True,
 					'message': 'Success'
@@ -313,29 +272,29 @@ def retrieve_single_milestone(db: Session, id: int=0):
 		}
 
 
-def send_invite(db: Session, user_id: int=0, project_id: int=0, role_id: int=0, email: str=None, full_name: str=None, message: str=None):
+def send_invite(db: Session, user_id: int=0, team_id: int=0, role_id: int=0, email: str=None, full_name: str=None, message: str=None):
 	role = get_just_single_role_by_id(db=db, id=role_id)
-	if role is None:
+	if role is None or role.deleted_at is not None or role.team_id != team_id:
 		return {
 			'status': False,
 			'message': 'Role not found',
 		}
 	else:
-		project = get_just_single_project_by_id(db=db, id=role.project_id)
-		if project is None:
+		team = get_just_single_team_by_id(db=db, team_id=role.team_id)
+		if team is None or team.deleted_at is not None:
 			return {
 				'status': False,
-				'message': 'Project not found',
+				'message': 'Team not found',
 			}
 		else:
-			if project.created_by != user_id:
+			if team.created_by != user_id:
 				return {
 					'status': False,
-					'message': f'Only project creator can send invites {project.created_by} {user_id}',
+					'message': f'Only team creator can send invites {team.created_by} {user_id}',
 					'data': None
 				}
 			else:
-				if get_invite_by_email_and_project(db=db, email=email, project_id=project_id) == True:
+				if get_invite_by_email_and_team(db=db, email=email, team_id=team_id) == True:
 					return {
 						'status': False,
 						'message': 'Invite has already been sent',
@@ -346,15 +305,15 @@ def send_invite(db: Session, user_id: int=0, project_id: int=0, role_id: int=0, 
 					recipient_user = get_single_user_by_email(db=db, email=email)
 					if recipient_user is not None:
 						recipient_user_id = recipient_user.id
-					invite = create_invite(db=db, project_id=project_id, role_id=role_id, email=email, sent_by=user_id, full_name=full_name, message=message, user_id=recipient_user_id, status=0)
-					sub_title = f"You have been invited to join {project.name} as a {role.name}"
+					invite = create_invite(db=db, team_id=team_id, role_id=role_id, email=email, sent_by=user_id, full_name=full_name, message=message, user_id=recipient_user_id, status=0)
+					sub_title = f"You have been invited to join {team.name} as a {role.name}"
 					recipient_name = None
 					if full_name is None:
 						recipient_name = "Geeg invitee"
 					else:
 						recipient_name = full_name
-					msg = f"You have been invited to join {project.name} as a {role.name}, login to the Geeg app or register with this email to accept the invitation."
-					e_notification(email=email, title="Project Invitation", sub_title=sub_title, recipient_name=recipient_name, msg=msg)
+					msg = f"You have been invited to join {team.name} as a {role.name}, login to the Geeg app or register with this email to accept the invitation."
+					e_notification(email=email, title="Team Invitation", sub_title=sub_title, recipient_name=recipient_name, msg=msg)
 					return {
 						'status': True,
 						'message': 'Success',
@@ -403,12 +362,12 @@ def accept_invite(db: Session, invite_id: int=0, user_id: int=0):
 								'message': 'Role already assigned',
 							}
 						create_role_user(db=db, user_id=user_id, role_id=invite.role_id, status=1)
-						project = get_just_single_project_by_id(db=db, id=invite.project_id)
+						team = get_just_single_team_by_id(db=db, team_id=invite.team_id)
 						role = get_just_single_role_by_id(db=db, id=invite.role_id)
 						update_invite(db=db, id=invite.id, values={'user_id': user_id, 'status': 1})
-						sub_title = f"Your invitation for the {project.name} has been accepted"
-						msg = f"{recipient_user.username} has accepted the role as {role.name} for the {project.name} project."
-						e_notification(email=sender_user.email, title="Project Role Acceptance", sub_title=sub_title, recipient_name=sender_user.username, msg=msg)
+						sub_title = f"Your invitation for the {team.name} has been accepted"
+						msg = f"{recipient_user.username} has accepted the role as {role.name} for the {team.name} team."
+						e_notification(email=sender_user.email, title="Team Role Acceptance", sub_title=sub_title, recipient_name=sender_user.username, msg=msg)
 						return {
 							'status': True,
 							'message': 'Success',
@@ -451,12 +410,12 @@ def reject_invite(db: Session, invite_id: int=0, user_id: int=0):
 							'message': 'Sender not found',
 						}
 					else:
-						project = get_just_single_project_by_id(db=db, id=invite.project_id)
+						team = get_just_single_team_by_id(db=db, team_id=invite.team_id)
 						role = get_just_single_role_by_id(db=db, id=invite.role_id)
 						update_invite(db=db, id=invite.id, values={'status': 2})
-						sub_title = f"Your invitation for the {project.name} has been rejected"
-						msg = f"{recipient_user.username} has rejected the role as {role.name} for the {project.name} project."
-						e_notification(email=sender_user.email, title="Project Role Acceptance", sub_title=sub_title, recipient_name=sender_user.username, msg=msg)
+						sub_title = f"Your invitation for the {team.name} has been rejected"
+						msg = f"{recipient_user.username} has rejected the role as {role.name} for the {team.name} team."
+						e_notification(email=sender_user.email, title="Team Role Acceptance", sub_title=sub_title, recipient_name=sender_user.username, msg=msg)
 						return {
 							'status': True,
 							'message': 'Success',
@@ -498,3 +457,43 @@ def retrieve_single_invite(db: Session, id: int=0):
 			'message': 'Success',
 			'data': invite
 		}
+
+def insert_new_team(db: Session, name: str, created_by: int, description: str = None, roles: List[Dict[str, Any]] = None):
+	team = create_team(db=db, name=name, created_by=created_by, values={'description': description, 'status': 1})
+	for role in roles or []:
+		create_role(db=db, team_id=team.id, **role)
+	db.expire(team, ['roles'])
+	return {'status': True, 'message': 'Success', 'data': team}
+
+
+def update_existing_team(db: Session, id: int, user_id: int, values: Dict = None):
+	team = get_just_single_team_by_id(db=db, team_id=id)
+	if team is None or team.deleted_at is not None:
+		return {'status': False, 'message': 'Team not found'}
+	if team.created_by != user_id:
+		return {'status': False, 'message': 'Only team creator can update teams'}
+	values = process_schema_dictionary(info=values or {})
+	if values:
+		update_team(db=db, team_id=id, values=values)
+	return {'status': True, 'message': 'Success'}
+
+
+def delete_existing_team(db: Session, id: int, user_id: int):
+	team = get_just_single_team_by_id(db=db, team_id=id)
+	if team is None or team.deleted_at is not None:
+		return {'status': False, 'message': 'Team not found'}
+	if team.created_by != user_id:
+		return {'status': False, 'message': 'Only team creator can delete teams'}
+	delete_team(db=db, team_id=id)
+	return {'status': True, 'message': 'Success'}
+
+
+def retrieve_teams(db: Session, filters: Dict = None):
+	return paginate(get_teams(db=db, filters=filters or {}))
+
+
+def retrieve_single_team(db: Session, id: int):
+	team = get_single_team_by_id(db=db, team_id=id)
+	if team is None or team.deleted_at is not None:
+		return {'status': False, 'message': 'Team not found', 'data': None}
+	return {'status': True, 'message': 'Success', 'data': team}

@@ -6,6 +6,7 @@ from sqlalchemy.sql.schema import ForeignKey
 from database.db import Base, get_laravel_datetime
 
 from .roles import Role
+from .teams import Team
 from .roles_users import Role_User
 
 class Project(Base):
@@ -24,11 +25,10 @@ class Project(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 
-    roles = relationship(
-        "Role", 
-        uselist=True, 
-        primaryjoin="Project.id == Role.project_id",
-        lazy="selectin"
+    teams = relationship(
+        "Team", secondary="projects_teams", viewonly=True, lazy="selectin",
+        primaryjoin="and_(Project.id == ProjectTeam.project_id, ProjectTeam.status == 1, ProjectTeam.deleted_at.is_(None))",
+        secondaryjoin="and_(Team.id == ProjectTeam.team_id, Team.deleted_at.is_(None))",
     )
 
     milestones = relationship(
@@ -48,13 +48,6 @@ class Project(Base):
         "Wallet", 
         uselist=False, 
         primaryjoin="Project.id == Wallet.project_id",
-        lazy="selectin"
-    )
-
-    invites = relationship(
-        "Invite", 
-        uselist=True, 
-        primaryjoin="Project.id == Invite.project_id",
         lazy="selectin"
     )
 
@@ -139,7 +132,7 @@ def get_single_project_by_id(db: Session, id: int = 0):
         selectinload(Project.wallet),
         selectinload(Project.milestones),
         selectinload(Project.creator).selectinload(User.profile),
-        selectinload(Project.roles).selectinload(Role.role_users).selectinload(Role_User.user).selectinload(User.profile),
+        selectinload(Project.teams).selectinload(Team.roles).selectinload(Role.role_users).selectinload(Role_User.user).selectinload(User.profile),
     ).filter_by(id=id, deleted_at=None).first()
 
 def get_just_single_project_by_id(db: Session, id: int = 0):
@@ -152,7 +145,7 @@ def get_projects(db: Session, filters: Dict = {}):
         selectinload(Project.wallet),
         selectinload(Project.milestones),
         selectinload(Project.creator).selectinload(User.profile),
-        selectinload(Project.roles).selectinload(Role.role_users).selectinload(Role_User.user).selectinload(User.profile),
+        selectinload(Project.teams).selectinload(Team.roles).selectinload(Role.role_users).selectinload(Role_User.user).selectinload(User.profile),
     ).filter(Project.deleted_at == None)
     
     if 'created_by' in filters:

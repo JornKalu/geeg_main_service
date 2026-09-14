@@ -4,3 +4,5 @@ from schemas.proj import RoleModel, MilestoneModel, ProjectModel, CreateProjectM
 from schemas.resp import ErrorResponse, PlainResponse, PlainCodeResponse, PlainResponseData
 from schemas.tran import WalletTransferRequest, GenerateVirtualAccountRequest, GenerateVirtualAccountResponse, ProjectWalletTransferRequest, BulkWalletTransferRequest, BulkProjectWalletTransferRequest, BankAccountModel, CreateBankAccountRequest, UpdateBankAccountRequest, BankAccountResponseModel, ResolveBankAccountRequest, KoraBankListResponse, KoraResolveAccountResponse, WithdrawalRequest, TransactionModel, TransactionResponseModel, WithdrawalResponse
 from schemas.user import MainAuthResponseModel, MainUserDetailsResponseModel, UserDataModel, UserDataResponseModel
+
+from schemas.proj import TeamModel, CreateTeamModel, UpdateTeamModel, TeamResponseModel

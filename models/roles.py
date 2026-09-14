@@ -12,7 +12,7 @@ class Role(Base):
     __tablename__ = "roles"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
-    project_id = Column(BigInteger, ForeignKey("projects.id"), nullable=False)
+    team_id = Column(BigInteger, ForeignKey("teams.id"), nullable=False)
     name = Column(String(100), nullable=False)
     description = Column(Text, nullable=True)
     icon = Column(String(100), nullable=True)
@@ -36,15 +36,12 @@ class Role(Base):
         lazy="selectin"
     )
 
-    project = relationship(
-        "Project",
-        back_populates="roles"
-    )
+    team = relationship("Team", back_populates="roles")
 
 
-def create_role(db: Session, project_id: int, name: str, fee: float = 0.0, description: str = None, icon: str = None, status: int = 1, commit: bool = False):
+def create_role(db: Session, team_id: int, name: str, fee: float = 0.0, description: str = None, icon: str = None, status: int = 1, commit: bool = False):
     role = Role(
-        project_id=project_id,
+        team_id=team_id,
         name=name,
         description=description,
         icon=icon,
@@ -101,12 +98,12 @@ def get_single_role_by_id(db: Session, id: int = 0):
 def get_just_single_role_by_id(db: Session, id: int = 0):
     return db.query(Role).filter_by(id=id).first()
 
-def get_roles_by_project(db: Session, project_id: int):
+def get_roles_by_team(db: Session, team_id: int):
     """
-    Fetches all roles associated with a specific project.
+    Fetches all roles associated with a specific team.
     """
     return db.query(Role).filter_by(
-        project_id=project_id, 
+        team_id=team_id, 
         deleted_at=None
     ).order_by(Role.name.asc()).all()
 
@@ -115,8 +112,8 @@ def get_roles(db: Session, filters: Dict = {}):
     from .users import User
     query = db.query(Role).options(selectinload(Role.role_users).selectinload(Role_User.user).selectinload(User.profile)).filter(Role.deleted_at == None)
     
-    if 'project_id' in filters:
-        query = query.filter_by(project_id=filters['project_id'])
+    if 'team_id' in filters:
+        query = query.filter_by(team_id=filters['team_id'])
         
     if 'status' in filters:
         query = query.filter_by(status=filters['status'])
@@ -126,9 +123,9 @@ def get_roles(db: Session, filters: Dict = {}):
         
     return query.order_by(desc(Role.created_at))
 
-def get_project_ids_from_roles_using_role_ids(db: Session, role_ids: list[int]):
+def get_teams_ids_from_roles_using_role_ids(db: Session, role_ids: list[int]):
     stmt = (
-        select(Role.project_id.distinct())
+        select(Role.team_id.distinct())
         .where(
             Role.id.in_(role_ids),
             Role.deleted_at.is_(None),   # optional soft delete check
@@ -140,8 +137,8 @@ def get_project_ids_from_roles_using_role_ids(db: Session, role_ids: list[int]):
 def get_roles_fee_sum(db: Session, filters: Dict = {}) -> float:
     query = db.query(func.sum(Role.fee)).filter(Role.deleted_at == None)
     
-    if 'project_id' in filters:
-        query = query.filter_by(project_id=filters['project_id'])
+    if 'team_id' in filters:
+        query = query.filter_by(team_id=filters['team_id'])
         
     if 'status' in filters:
         query = query.filter_by(status=filters['status'])
