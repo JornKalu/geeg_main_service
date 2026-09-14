@@ -1,5 +1,5 @@
 from typing import Optional, List, Dict
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, PositiveInt
 from datetime import datetime
 from .user import UserMainModel, WalletModel, WalletCurrencyModel
 
@@ -90,7 +90,12 @@ class CreateTeamRoleModel(BaseModel):
 	class Config:
 		from_attributes = True
 
+class ProjectTeamsModel(BaseModel):
+	team_ids: List[PositiveInt] = Field(..., min_length=1)
+
+
 class CreateProjectModel(BaseModel):
+	team_ids: List[PositiveInt] = Field(default_factory=list)
 	currency_id: int
 	name: str
 	start_date: str

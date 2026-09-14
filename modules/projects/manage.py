@@ -1,20 +1,76 @@
 from typing import Dict, List, Any
 from sqlalchemy.orm import Session
-from database.model import create_project, update_project, delete_project, get_single_project_by_id, get_just_single_project_by_id, get_projects, create_wallet, create_role, update_role, delete_role, get_single_role_by_id, get_just_single_role_by_id, get_roles, create_role_user, check_user_has_role, create_milestone, update_milestone, delete_milestone, get_single_milestone_by_id, get_milestones, create_invite, update_invite, delete_invite, get_single_invite_by_id, get_invites, get_invite_by_email_and_team, get_single_user_by_email, get_just_single_user_by_id, get_just_single_invite_by_id, get_role_ids_from_roles_users_by_user_id, get_teams_ids_from_roles_using_role_ids, get_roles_fee_sum, get_project_ids_from_teams_using_team_ids, create_team, update_team, delete_team, get_single_team_by_id, get_just_single_team_by_id, get_teams_by_creator, get_teams, create_project_team, count_projects_teams
+from database.model import create_project, update_project, delete_project, get_single_project_by_id, get_just_single_project_by_id, get_projects, create_wallet, create_role, update_role, delete_role, get_single_role_by_id, get_just_single_role_by_id, get_roles, create_role_user, check_user_has_role, create_milestone, update_milestone, delete_milestone, get_single_milestone_by_id, get_milestones, create_invite, update_invite, delete_invite, get_single_invite_by_id, get_invites, get_invite_by_email_and_team, get_single_user_by_email, get_just_single_user_by_id, get_just_single_invite_by_id, get_role_ids_from_roles_users_by_user_id, get_teams_ids_from_roles_using_role_ids, get_roles_fee_sum, get_project_ids_from_teams_using_team_ids, create_team, update_team, delete_team, get_single_team_by_id, get_just_single_team_by_id, get_teams_by_creator, get_teams, create_project_team, count_projects_teams, get_project_teams_by_project_id_team_ids, update_project_team, delete_project_team, get_only_single_project_team
 from modules.utils.tools import process_schema_dictionary, process_date_string
 from modules.messaging.email import e_notification
 from fastapi_pagination.ext.sqlalchemy import paginate
 
-def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None):
+def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, team_ids: List[int] = None):
+	team_ids = list(dict.fromkeys(team_ids or []))
+	error = _validate_project_teams(db=db, team_ids=team_ids, user_id=created_by)
+	if error:
+		return error
 	start_date = process_date_string(date_str=start_date)
 	end_date = process_date_string(date_str=end_date)
 	project = create_project(db=db, currency_id=currency_id, name=name, start_date=start_date, end_date=end_date, created_by=created_by, total_fee=total_fee, description=description, status=1)
 	create_wallet(db=db, currency_id=currency_id, project_id=project.id, status=1)
+	_attach_project_teams(db=db, project_id=project.id, team_ids=team_ids, user_id=created_by)
+	db.expire(project, ['teams'])
 	return {
 		'status': True,
 		'message': 'Success',
 		'data': project
 	}
+
+
+def _validate_project_teams(db: Session, team_ids: List[int], user_id: int):
+	# Validate the whole batch before writing anything.
+	for team_id in team_ids:
+		team = get_just_single_team_by_id(db=db, team_id=team_id)
+		if team is None or team.deleted_at is not None or team.status != 1:
+			return {'status': False, 'message': f'Active team {team_id} not found', 'data': None}
+		if team.created_by != user_id:
+			return {'status': False, 'message': f'Only team creator can attach team {team_id}', 'data': None}
+	return None
+
+
+def _attach_project_teams(db: Session, project_id: int, team_ids: List[int], user_id: int):
+	for team_id in team_ids:
+		# Include soft-deleted rows because the project/team pair is unique.
+		link = get_only_single_project_team(db=db, project_id=project_id, team_id=team_id)
+		if link is None:
+			create_project_team(db=db, project_id=project_id, team_id=team_id, created_by=user_id)
+		elif link.deleted_at is not None or link.status != 1:
+			update_project_team(db=db, project_team_id=link.id, values={'status': 1, 'deleted_at': None})
+
+
+def add_teams_to_project(db: Session, project_id: int, team_ids: List[int], user_id: int):
+	project = get_just_single_project_by_id(db=db, id=project_id)
+	if project is None:
+		return {'status': False, 'message': 'Project not found'}
+	if project.created_by != user_id:
+		return {'status': False, 'message': 'Only project creator can add teams'}
+	team_ids = list(dict.fromkeys(team_ids))
+	error = _validate_project_teams(db=db, team_ids=team_ids, user_id=user_id)
+	if error:
+		return error
+	_attach_project_teams(db=db, project_id=project_id, team_ids=team_ids, user_id=user_id)
+	db.expire(project, ['teams'])
+	return {'status': True, 'message': 'Success'}
+
+
+def remove_teams_from_project(db: Session, project_id: int, team_ids: List[int], user_id: int):
+	project = get_just_single_project_by_id(db=db, id=project_id)
+	if project is None:
+		return {'status': False, 'message': 'Project not found'}
+	if project.created_by != user_id:
+		return {'status': False, 'message': 'Only project creator can remove teams'}
+	links = get_project_teams_by_project_id_team_ids(db=db, project_id=project_id, team_ids=team_ids)
+	for link in links:
+		delete_project_team(db=db, project_team_id=link.id)
+	db.expire(project, ['teams'])
+	return {'status': True, 'message': 'Success'}
+
 
 def update_existing_project(db: Session, id: int=0, values: Dict={}):
 	project = get_just_single_project_by_id(db=db, id=id)

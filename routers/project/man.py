@@ -1,8 +1,8 @@
 from typing import List, Dict
 from fastapi import APIRouter, Request, Depends, HTTPException, Query
 from modules.authentication.auth import auth
-from modules.projects.manage import insert_new_project, update_existing_project, delete_existing_project, retrieve_projects, retrieve_single_project, insert_new_milestone, update_existing_milestone, delete_existing_milestone, retrieve_milestones, retrieve_single_milestone
-from database.schema import ErrorResponse, PlainResponse, MilestoneModel, ProjectModel, CreateProjectModel, UpdateProjectModel, ProjectResponseModel, CreateMilestoneModel, UpdateMilestoneModel, MilestoneResponseModel
+from modules.projects.manage import add_teams_to_project, remove_teams_from_project, insert_new_project, update_existing_project, delete_existing_project, retrieve_projects, retrieve_single_project, insert_new_milestone, update_existing_milestone, delete_existing_milestone, retrieve_milestones, retrieve_single_milestone
+from database.schema import ProjectTeamsModel, ErrorResponse, PlainResponse, MilestoneModel, ProjectModel, CreateProjectModel, UpdateProjectModel, ProjectResponseModel, CreateMilestoneModel, UpdateMilestoneModel, MilestoneResponseModel
 from database.db import get_db
 from sqlalchemy.orm import Session
 from fastapi_pagination import LimitOffsetPage, Page
@@ -15,7 +15,7 @@ router = APIRouter(
 
 @router.post("/create", response_model=ProjectResponseModel, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
 async def create(request: Request, fields: CreateProjectModel, user=Depends(auth.auth_wrapper), db: Session = Depends(get_db)):
-    req = insert_new_project(db=db, currency_id=fields.currency_id, name=fields.name, start_date=fields.start_date, end_date=fields.end_date, created_by=user['id'], total_fee=fields.total_fee, description=fields.description)
+    req = insert_new_project(db=db, currency_id=fields.currency_id, name=fields.name, start_date=fields.start_date, end_date=fields.end_date, created_by=user['id'], total_fee=fields.total_fee, description=fields.description, team_ids=fields.team_ids)
     return req
 
 @router.post("/update/{project_id}", response_model=PlainResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
@@ -74,3 +74,13 @@ async def milestones_get_all(request: Request, db: Session = Depends(get_db), us
 @router.get("/milestones/get_single/{milestone_id}", response_model=MilestoneResponseModel, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
 async def milestones_get_single(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), milestone_id: int = 0):
     return retrieve_single_milestone(db=db, id=milestone_id)
+
+
+@router.post("/teams/add/{project_id}", response_model=PlainResponse)
+async def teams_add(request: Request, project_id: int, fields: ProjectTeamsModel, user=Depends(auth.auth_wrapper), db: Session = Depends(get_db)):
+    return add_teams_to_project(db=db, project_id=project_id, team_ids=fields.team_ids, user_id=user['id'])
+
+
+@router.post("/teams/remove/{project_id}", response_model=PlainResponse)
+async def teams_remove(request: Request, project_id: int, fields: ProjectTeamsModel, user=Depends(auth.auth_wrapper), db: Session = Depends(get_db)):
+    return remove_teams_from_project(db=db, project_id=project_id, team_ids=fields.team_ids, user_id=user['id'])

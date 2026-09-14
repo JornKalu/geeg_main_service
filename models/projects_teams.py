@@ -145,3 +145,13 @@ def get_project_ids_from_teams_using_team_ids(db: Session, team_ids: list[int]):
         )
     )
     return db.execute(stmt).scalars().all()
+
+def get_project_teams_by_project_id_team_ids(db: Session, project_id: int, team_ids: list[int]):
+    return db.query(ProjectTeam).filter(
+		ProjectTeam.project_id == project_id,
+		ProjectTeam.team_id.in_(team_ids),
+		ProjectTeam.deleted_at.is_(None),
+	).all()
+
+def get_only_single_project_team(db: Session, project_id: int, team_id: int):
+    return db.query(ProjectTeam).filter_by(project_id=project_id, team_id=team_id).first()

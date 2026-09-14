@@ -6,3 +6,5 @@ from schemas.tran import WalletTransferRequest, GenerateVirtualAccountRequest, G
 from schemas.user import MainAuthResponseModel, MainUserDetailsResponseModel, UserDataModel, UserDataResponseModel
 
 from schemas.proj import TeamModel, CreateTeamModel, UpdateTeamModel, TeamResponseModel
+
+from schemas.proj import ProjectTeamsModel
