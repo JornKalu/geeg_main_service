@@ -29,7 +29,7 @@ async def delete(request: Request, user=Depends(auth.auth_wrapper), db: Session 
     return delete_existing_project(db=db, id=project_id)
 
 @router.get("/", response_model=Page[ProjectModel], responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def get_all(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), name: str = Query(None), currency_id: int = Query(None), user_id: int = Query(None), status: int = Query(None), active: int = Query(None)):
+async def get_all(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), name: str = Query(None), currency_id: int = Query(None), user_id: int = Query(None), status: int = Query(None), visibility: int = Query(None), active: int = Query(None)):
     filters = {}
     if user_id is None:
         user_id = 0
@@ -39,6 +39,8 @@ async def get_all(request: Request, db: Session = Depends(get_db), user=Depends(
         filters['currency_id'] = currency_id
     if status:
         filters['status'] = status
+    if visibility:
+        filters['visibility'] = visibility
     return retrieve_projects(db=db, filters=filters, user_id=user_id, active=active)
 
 @router.get("/get_single/{project_id}", response_model=ProjectResponseModel, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})

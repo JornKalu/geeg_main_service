@@ -19,6 +19,7 @@ class Project(Base):
     start_date = Column(Date, nullable=True)
     end_date = Column(Date, nullable=True)
     total_fee = Column(DECIMAL(15, 2), nullable=True)
+    visibility = Column(SmallInteger, default=1) # 1=public, 0=private
     status = Column(SmallInteger, default=1) # 1=active, 0=inactive/draft
     created_by = Column(BigInteger, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -71,7 +72,7 @@ class Project(Base):
         return int((completed_count / len(active_milestones)) * 100)
 
 
-def create_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, status: int = 1, commit: bool = False):
+def create_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, status: int = 1, visibility: int = 1, commit: bool = False):
     project = Project(
         currency_id=currency_id,
         name=name,
@@ -159,6 +160,9 @@ def get_projects(db: Session, filters: Dict = {}):
         
     if 'status' in filters:
         query = query.filter_by(status=filters['status'])
+        
+    if 'visibility' in filters:
+        query = query.filter_by(visibility=filters['visibility'])
         
     if 'name' in filters:
         query = query.filter(Project.name.ilike(f"%{filters['name']}%"))

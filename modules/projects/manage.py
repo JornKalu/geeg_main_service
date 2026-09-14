@@ -5,14 +5,14 @@ from modules.utils.tools import process_schema_dictionary, process_date_string
 from modules.messaging.email import e_notification
 from fastapi_pagination.ext.sqlalchemy import paginate
 
-def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, team_ids: List[int] = None):
+def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, visibility: int = 0, team_ids: List[int] = None):
 	team_ids = list(dict.fromkeys(team_ids or []))
 	error = _validate_project_teams(db=db, team_ids=team_ids, user_id=created_by)
 	if error:
 		return error
 	start_date = process_date_string(date_str=start_date)
 	end_date = process_date_string(date_str=end_date)
-	project = create_project(db=db, currency_id=currency_id, name=name, start_date=start_date, end_date=end_date, created_by=created_by, total_fee=total_fee, description=description, status=1)
+	project = create_project(db=db, currency_id=currency_id, name=name, start_date=start_date, end_date=end_date, created_by=created_by, total_fee=total_fee, description=description, visibility=visibility, status=1)
 	create_wallet(db=db, currency_id=currency_id, project_id=project.id, status=1)
 	_attach_project_teams(db=db, project_id=project.id, team_ids=team_ids, user_id=created_by)
 	db.expire(project, ['teams'])

@@ -68,6 +68,7 @@ class ProjectModel(BaseModel):
 	end_date: Optional[datetime] = None
 	total_fee: Optional[float] = None
 	status: Optional[int] = None
+	visibility: Optional[int] = None
 	created_by: Optional[int] = None
 	created_at: Optional[datetime] = None
 	progress: Optional[int] = 0
@@ -102,6 +103,7 @@ class CreateProjectModel(BaseModel):
 	end_date: str
 	total_fee: float
 	description: Optional[str] = None
+	visibility: Optional[int] = 0
 
 	class Config:
 		from_attributes = True
@@ -110,6 +112,7 @@ class UpdateProjectModel(BaseModel):
 	name: Optional[str] = None
 	total_fee: Optional[float] = None
 	description: Optional[str] = None
+	visibility: Optional[int] = None
 
 	class Config:
 		from_attributes = True
