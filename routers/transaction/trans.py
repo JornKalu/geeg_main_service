@@ -13,23 +13,23 @@ router = APIRouter(
 )
 
 @router.get("/", response_model=Page[TransactionModel], responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def get_all(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), transaction_type: str = Query(None), wallet_id: str = Query(None), status: int = Query(None), bank_account_id: int = Query(None), invoice_id: int = Query(None)):
+def get_all(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), transaction_type: str = Query(None), wallet_id: str = Query(None), status: int = Query(None), bank_account_id: int = Query(None), invoice_id: int = Query(None)):
     filters = {
         'user_id': user['id']
     }
     if transaction_type:
         filters['transaction_type'] = transaction_type
-    if bank_account_id:
+    if bank_account_id is not None:
         filters['bank_account_id'] = bank_account_id
-    if invoice_id:
+    if invoice_id is not None:
         filters['invoice_id'] = invoice_id
     if wallet_id:
         filters['wallet_id'] = wallet_id
-    if status:
+    if status is not None:
         filters['status'] = status
 
     return retrieve_transactions(db=db, filters=filters)
 
 @router.get("/get_single/{transaction_id}", response_model=TransactionResponseModel, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def get_single(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), transaction_id: int = 0):
-    return retrieve_single_transaction(db=db, id=transaction_id)
+def get_single(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), transaction_id: int = 0):
+    return retrieve_single_transaction(db=db, id=transaction_id, user_id=user['id'])

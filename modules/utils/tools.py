@@ -13,11 +13,11 @@ import json
 import os
 import importlib
 import pkgutil
-import inspect
 import models
-import traceback
-import re
+import logging
 import uuid
+
+logger = logging.getLogger(__name__)
 
 config = load_env_config()
 
@@ -63,7 +63,7 @@ def generate_transaction_reference(tran_type: str = None, rand_type: int = 1, ra
 
 def generate_va_reference(wallet_id: int):
     random_part = uuid.uuid4().hex[:7]
-    return f"VA_WLT_{wallet_id}{random_part}"
+    return f"VA_WLT_{wallet_id}_{random_part}"
 
 
 def generate_basic_reference(rand_size: int=10):
@@ -196,17 +196,24 @@ def is_valid_json(data: str=None):
 def truncate_table(table_name: str, db: Session):
     """Truncates a given table and resets identity."""
     try:
-        db.execute(text(f"TRUNCATE TABLE {table_name} RESTART IDENTITY CASCADE"))
+        allowed_tables = set(get_all_tables(db))
+        if table_name not in allowed_tables:
+            return {
+                'status': False,
+                'message': f"Invalid table name: '{table_name}'",
+            }
+        db.execute(text(f'TRUNCATE TABLE "{table_name}" RESTART IDENTITY CASCADE'))
         db.commit()
         return {
             'status': True,
             "message": f"Table '{table_name}' truncated successfully!",
         }
-    except Exception as e:
+    except Exception:
         db.rollback()
+        logger.exception("Error truncating table %s", table_name)
         return {
             'status': False,
-            'message': str(e)
+            'message': 'Failed to truncate table'
         }
     
 # Function to get all table names
@@ -239,10 +246,10 @@ def truncate_all_tables(db: Session):
             "message": f"All tables truncated successfully: {tables}"
         }
 
-    except Exception as e:
+    except Exception:
         db.rollback()
-        err = "Stack Trace - %s \n" % (traceback.format_exc())
-        return {"status": False, "message": err}
+        logger.exception("Error truncating all tables")
+        return {"status": False, "message": "Failed to truncate tables"}
 
 # def import_models_from_directory():
 #     """
@@ -365,7 +372,7 @@ def format_date_for_smile_id(date_str: str=None):
 
 def format_date_for_squadco_virtual_account(date_str: str=None):
     parsed_date = dateparser.parse(date_str)
-    formatted_date = parsed_date.strftime("%d/%m/&Y") if parsed_date else None
+    formatted_date = parsed_date.strftime("%d/%m/%Y") if parsed_date else None
     return formatted_date
 
 def order_pin():

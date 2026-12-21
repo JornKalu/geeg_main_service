@@ -47,9 +47,10 @@ def create_milestone(db: Session, project_id: int, name: str, created_by: int, d
     return milestone
 
 
-def update_milestone(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Milestone).filter_by(id=id).update(values)
+def update_milestone(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Milestone).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -80,7 +81,7 @@ def force_delete_milestone(db: Session, id: int = 0, commit: bool = False):
 
 
 def get_single_milestone_by_id(db: Session, id: int = 0):
-    return db.query(Milestone).filter_by(id=id).first()
+    return db.query(Milestone).filter_by(id=id, deleted_at=None).first()
 
 
 def get_project_milestones(db: Session, project_id: int):
@@ -94,7 +95,8 @@ def get_project_milestones(db: Session, project_id: int):
     ).order_by(asc(Milestone.rank), asc(Milestone.start_date)).all()
 
 
-def get_milestones(db: Session, filters: Dict = {}):
+def get_milestones(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(Milestone).filter(Milestone.deleted_at == None)
     
     if 'project_id' in filters:

@@ -25,6 +25,7 @@ class Role(Base):
     role_users = relationship(
         "Role_User",
         back_populates="role",
+        primaryjoin="and_(Role.id == Role_User.role_id, Role_User.deleted_at.is_(None))",
         cascade="all, delete-orphan",
         lazy="selectin"
     )
@@ -33,7 +34,7 @@ class Role(Base):
         "Invite", 
         uselist=True, 
         primaryjoin="Role.id == Invite.role_id",
-        lazy="selectin"
+        lazy="select"
     )
 
     team = relationship("Team", back_populates="roles")
@@ -59,9 +60,10 @@ def create_role(db: Session, team_id: int, name: str, fee: float = 0.0, descript
     return role
 
 
-def update_role(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Role).filter_by(id=id).update(values)
+def update_role(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Role).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -108,8 +110,9 @@ def get_roles_by_team(db: Session, team_id: int):
     ).order_by(Role.name.asc()).all()
 
 
-def get_roles(db: Session, filters: Dict = {}):
+def get_roles(db: Session, filters: Dict = None):
     from .users import User
+    filters = filters or {}
     query = db.query(Role).options(selectinload(Role.role_users).selectinload(Role_User.user).selectinload(User.profile)).filter(Role.deleted_at == None)
     
     if 'team_id' in filters:
@@ -134,7 +137,8 @@ def get_teams_ids_from_roles_using_role_ids(db: Session, role_ids: list[int]):
     )
     return db.execute(stmt).scalars().all()
 
-def get_roles_fee_sum(db: Session, filters: Dict = {}) -> float:
+def get_roles_fee_sum(db: Session, filters: Dict = None) -> float:
+    filters = filters or {}
     query = db.query(func.sum(Role.fee)).filter(Role.deleted_at == None)
     
     if 'team_id' in filters:

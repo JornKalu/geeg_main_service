@@ -14,6 +14,22 @@ auth = AuthHandler()
 def update_user_profile_details(db: Session, avatar: UploadFile, banner: UploadFile, user_id: int=0, industry_id: int = None, category_id: int = None, username: str = None, first_name: str = None, other_name: str = None, last_name: str = None, gender: str = None, date_of_birth: str = None, location: str = None, bio: str = None, bvn: str = None, nin: str = None):
 	pro_values = {}
 	user_values = {}
+	# Validate fields BEFORE uploading files to Cloudinary to avoid orphaned uploads
+	if username is not None:
+		username_check = get_single_user_by_username(db=db, username=username)
+		if username_check is not None and username_check.id != user_id:
+			return {
+				'status': False,
+				'message': 'Username already exists',
+			}
+		user_values['username'] = username
+	if bvn is not None:
+		if len(bvn) != 11:
+			return {
+				'status': False,
+				'message': 'BVN must be 11 characters long',
+			}
+		pro_values['bvn'] = bvn
 	if avatar is not None:
 		aupload = upload_request_file_to_cloudinary(file=avatar)
 		if aupload['status'] == True:
@@ -36,15 +52,6 @@ def update_user_profile_details(db: Session, avatar: UploadFile, banner: UploadF
 		pro_values['industry_id'] = industry_id
 	if category_id is not None:
 		pro_values['category_id'] = category_id
-	if username is not None:
-		username_check = get_single_user_by_username(db=db, username=username)
-		if username_check is not None:
-			return {
-				'status': False,
-				'message': 'Username already exists',
-			}
-		else:
-			user_values['username'] = username
 	if first_name is not None:
 		pro_values['first_name'] = first_name
 	if other_name is not None:
@@ -59,14 +66,6 @@ def update_user_profile_details(db: Session, avatar: UploadFile, banner: UploadF
 		pro_values['location'] = location
 	if bio is not None:
 		pro_values['bio'] = bio
-	if bvn is not None:
-		if len(bvn) != 11:
-			return {
-				'status': False,
-				'message': 'BVN must be 11 characters long',
-			}
-		else:
-			pro_values['bvn'] = bvn
 	if nin is not None:
 		pro_values['nin'] = nin
 	if user_values != {}:
@@ -78,8 +77,8 @@ def update_user_profile_details(db: Session, avatar: UploadFile, banner: UploadF
 		'message': 'Success',
 	}
 
-def retrieve_users(db: Session, filters: Dict={}):
-	data = get_users(db=db, filters=filters)
+def retrieve_users(db: Session, filters: Dict = None):
+	data = get_users(db=db, filters=filters or {})
 	return paginate(data)
 
 def retrieve_single_user(db: Session, id: int=0):

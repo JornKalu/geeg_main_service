@@ -16,7 +16,7 @@ class Invite(Base):
     email = Column(String(255), nullable=False)
     full_name = Column(String(150), nullable=True)
     message = Column(Text, nullable=True)
-    status = Column(SmallInteger, default=1) # pending, accepted, declined, expired
+    status = Column(SmallInteger, default=0) # 0=pending, 1=accepted, 2=rejected
     sent_by = Column(BigInteger, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -52,9 +52,10 @@ def create_invite(db: Session, team_id: int, role_id: int, email: str, sent_by: 
     return invite
 
 
-def update_invite(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Invite).filter_by(id=id).update(values)
+def update_invite(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Invite).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -85,12 +86,13 @@ def force_delete_invite(db: Session, id: int = 0, commit: bool = False):
 
 
 def get_single_invite_by_id(db: Session, id: int = 0):
-    return db.query(Invite).options(selectinload(Invite.team), selectinload(Invite.role)).filter_by(id=id).first()
+    return db.query(Invite).options(selectinload(Invite.team), selectinload(Invite.role)).filter_by(id=id, deleted_at=None).first()
 
 def get_just_single_invite_by_id(db: Session, id: int = 0):
-    return db.query(Invite).filter_by(id=id).first()
+    return db.query(Invite).filter_by(id=id, deleted_at=None).first()
 
-def get_invites(db: Session, filters: Dict = {}):
+def get_invites(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(Invite).options(selectinload(Invite.team), selectinload(Invite.role)).filter(Invite.deleted_at == None)
     
     if 'user_id' in filters:
@@ -100,7 +102,7 @@ def get_invites(db: Session, filters: Dict = {}):
         query = query.filter_by(team_id=filters['team_id'])
         
     if 'email' in filters:
-        query = query.filter_by(email=filters['email'])
+        query = query.filter(func.lower(Invite.email) == str(filters['email']).strip().lower())
         
     if 'status' in filters:
         query = query.filter_by(status=filters['status'])
@@ -112,16 +114,16 @@ def get_invites(db: Session, filters: Dict = {}):
 
 
 # --- Utility ---
-def get_invite_by_email_and_team(db: Session, email: str, team_id: int):
+def get_invite_by_email_and_team(db: Session, email: str, team_id: int, role_id: int = None):
     """
-    Check if an invite already exists for this email on this team.
+    Check if a pending invite already exists for this email on this team (and optional role).
     """
-    return db.query(
-        db.query(Invite.id)
-        .filter(
-            Invite.email == email,
-            Invite.team_id == team_id,
-            Invite.deleted_at.is_(None)
-        )
-        .exists()
-    ).scalar()
+    conditions = [
+        func.lower(Invite.email) == str(email).strip().lower(),
+        Invite.team_id == team_id,
+        Invite.status == 0,
+        Invite.deleted_at.is_(None),
+    ]
+    if role_id is not None:
+        conditions.append(Invite.role_id == role_id)
+    return db.query(db.query(Invite.id).filter(*conditions).exists()).scalar()

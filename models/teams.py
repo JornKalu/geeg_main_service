@@ -1,6 +1,6 @@
 from typing import Dict, List
 from sqlalchemy import Column, String, BigInteger, SmallInteger, Text, DateTime, ForeignKey, desc
-from sqlalchemy.orm import Session, relationship
+from sqlalchemy.orm import Session, relationship, selectinload
 from sqlalchemy.sql import func
 from database.db import Base, get_laravel_datetime
 
@@ -24,18 +24,19 @@ class Team(Base):
 
     roles = relationship("Role", back_populates="team", lazy="selectin",
                          primaryjoin="and_(Team.id == Role.team_id, Role.deleted_at.is_(None))")
-    invites = relationship("Invite", back_populates="team", lazy="selectin")
+    invites = relationship("Invite", back_populates="team", lazy="select")
 
     # Relationship to User model
     creator = relationship("User", backref="teams")
 
 
-def create_team(db: Session, name: str, created_by: int, values: Dict = {}, commit: bool = False):
+def create_team(db: Session, name: str, created_by: int, values: Dict = None, commit: bool = False):
     now = get_laravel_datetime()
+    extra_values = dict(values) if values else {}
     team = Team(
         name=name,
         created_by=created_by,
-        **values,
+        **extra_values,
         created_at=now,
         updated_at=now
     )
@@ -48,9 +49,10 @@ def create_team(db: Session, name: str, created_by: int, values: Dict = {}, comm
     return team
 
 
-def update_team(db: Session, team_id: int, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Team).filter_by(id=team_id).update(values)
+def update_team(db: Session, team_id: int, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Team).filter_by(id=team_id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -82,7 +84,20 @@ def force_delete_team(db: Session, team_id: int, commit: bool = False):
 
 
 def get_single_team_by_id(db: Session, team_id: int):
-    return db.query(Team).filter_by(id=team_id).first()
+    from .roles import Role
+    from .roles_users import Role_User
+    from .users import User
+    return (
+        db.query(Team)
+        .options(
+            selectinload(Team.roles)
+            .selectinload(Role.role_users)
+            .selectinload(Role_User.user)
+            .selectinload(User.profile)
+        )
+        .filter_by(id=team_id, deleted_at=None)
+        .first()
+    )
 
 def get_just_single_team_by_id(db: Session, team_id: int):
     return db.query(Team).filter_by(id=team_id).first()
@@ -99,8 +114,21 @@ def get_teams_by_creator(db: Session, creator_id: int) -> List[Team]:
     ).order_by(desc(Team.created_at)).all()
 
 
-def get_teams(db: Session, filters: Dict = {}):
-    query = db.query(Team).filter(Team.deleted_at == None)
+def get_teams(db: Session, filters: Dict = None):
+    from .roles import Role
+    from .roles_users import Role_User
+    from .users import User
+    filters = filters or {}
+    query = (
+        db.query(Team)
+        .options(
+            selectinload(Team.roles)
+            .selectinload(Role.role_users)
+            .selectinload(Role_User.user)
+            .selectinload(User.profile)
+        )
+        .filter(Team.deleted_at == None)
+    )
     
     if 'status' in filters:
         query = query.filter_by(status=filters['status'])

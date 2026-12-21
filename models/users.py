@@ -19,7 +19,7 @@ class User(Base):
     phone_number = Column(String(20), nullable=True)
     email = Column(String(255), nullable=False, unique=True)
     password = Column(String(255), nullable=False)
-    pin = Column(String(255), nullable=False)
+    pin = Column(String(255), nullable=True)
     user_type = Column(SmallInteger, nullable=False, default=1) # 1=public, 2=staff
     status = Column(SmallInteger, default=1) # 1=active, 0=inactive
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -112,9 +112,10 @@ def create_user(db: Session, email: str, password: str, pin: str = None, usernam
     return user
 
 
-def update_user(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(User).filter_by(id=id).update(values)
+def update_user(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(User).filter_by(id=id).update(update_values)
     if commit == False:
         db.flush()
     else:
@@ -158,7 +159,8 @@ def get_single_user_by_username(db: Session, username: str):
 def get_single_user_by_phone_number(db: Session, phone_number: str):
     return db.query(User).filter_by(phone_number=phone_number, deleted_at=None).first()
 
-def get_users(db: Session, filters: Dict = {}):
+def get_users(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(User).options(selectinload(User.profile), selectinload(User.projects)).filter(User.deleted_at == None)
     
     if 'username' in filters:

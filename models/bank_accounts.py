@@ -43,9 +43,10 @@ def create_bank_account(db: Session, user_id: int, account_name: str, account_nu
     return bank_account
 
 
-def update_bank_account(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Bank_Account).filter_by(id=id).update(values)
+def update_bank_account(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Bank_Account).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -76,10 +77,10 @@ def force_delete_bank_account(db: Session, id: int = 0, commit: bool = False):
 
 
 def get_single_bank_account_by_id(db: Session, id: int = 0):
-    return db.query(Bank_Account).filter_by(id=id).first()
+    return db.query(Bank_Account).filter_by(id=id, deleted_at=None).first()
 
 def get_just_single_bank_account_by_id(db: Session, id: int = 0):
-    return db.query(Bank_Account).filter_by(id=id).first()
+    return db.query(Bank_Account).filter_by(id=id, deleted_at=None).first()
 
 def get_bank_accounts_by_user(db: Session, user_id: int):
     """
@@ -108,7 +109,8 @@ def set_default_bank_account(db: Session, user_id: int, account_id: int, commit:
     return True
 
 
-def get_bank_accounts(db: Session, filters: Dict = {}):
+def get_bank_accounts(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(Bank_Account).filter(Bank_Account.deleted_at == None)
     
     if 'user_id' in filters:
@@ -119,5 +121,8 @@ def get_bank_accounts(db: Session, filters: Dict = {}):
         
     if 'bank_name' in filters:
         query = query.filter(Bank_Account.bank_name.ilike(f"%{filters['bank_name']}%"))
+        
+    if 'bank_code' in filters:
+        query = query.filter_by(bank_code=filters['bank_code'])
         
     return query.order_by(desc(Bank_Account.created_at))

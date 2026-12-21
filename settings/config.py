@@ -1,3 +1,4 @@
+from functools import lru_cache
 from dotenv import load_dotenv
 import os
 
@@ -7,6 +8,7 @@ path = os.path.join(base_dir, "configs", ".env")
 
 load_dotenv(path)
 
+@lru_cache(maxsize=1)
 def load_env_config():
     return {
         'server': os.getenv("DATABASE_SERVER"),

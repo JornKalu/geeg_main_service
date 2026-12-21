@@ -1,9 +1,41 @@
 from typing import Dict, List, Any
+import logging
 from sqlalchemy.orm import Session
 from database.model import create_project, update_project, delete_project, get_single_project_by_id, get_just_single_project_by_id, get_projects, create_wallet, create_role, update_role, delete_role, get_single_role_by_id, get_just_single_role_by_id, get_roles, create_role_user, check_user_has_role, create_milestone, update_milestone, delete_milestone, get_single_milestone_by_id, get_milestones, create_invite, update_invite, delete_invite, get_single_invite_by_id, get_invites, get_invite_by_email_and_team, get_single_user_by_email, get_just_single_user_by_id, get_just_single_invite_by_id, get_role_ids_from_roles_users_by_user_id, get_teams_ids_from_roles_using_role_ids, get_roles_fee_sum, get_project_ids_from_teams_using_team_ids, create_team, update_team, delete_team, get_single_team_by_id, get_just_single_team_by_id, get_teams_by_creator, get_teams, create_project_team, count_projects_teams, get_project_teams_by_project_id_team_ids, update_project_team, delete_project_team, get_only_single_project_team
+from models.roles_users import get_only_single_role_user, update_role_user
 from modules.utils.tools import process_schema_dictionary, process_date_string
 from modules.messaging.email import e_notification
 from fastapi_pagination.ext.sqlalchemy import paginate
+
+logger = logging.getLogger(__name__)
+
+
+def _dispatch_email(background_tasks, **kwargs):
+	if background_tasks is not None:
+		background_tasks.add_task(e_notification, **kwargs)
+	else:
+		try:
+			e_notification(**kwargs)
+		except Exception:
+			logger.exception("Failed to send notification email")
+
+
+def _get_user_member_project_ids(db: Session, user_id: int) -> List[int]:
+	role_ids = get_role_ids_from_roles_users_by_user_id(db=db, user_id=user_id)
+	if not role_ids:
+		return []
+	team_ids = get_teams_ids_from_roles_using_role_ids(db=db, role_ids=role_ids)
+	if not team_ids:
+		return []
+	return list(get_project_ids_from_teams_using_team_ids(db=db, team_ids=team_ids))
+
+
+def _assign_or_restore_role_user(db: Session, user_id: int, role_id: int, invite_id: int = None):
+	existing = get_only_single_role_user(db=db, user_id=user_id, role_id=role_id)
+	if existing is None:
+		create_role_user(db=db, user_id=user_id, role_id=role_id, invite_id=invite_id, status=1)
+	elif existing.deleted_at is not None or existing.status != 1:
+		update_role_user(db=db, id=existing.id, values={'deleted_at': None, 'status': 1, 'invite_id': invite_id})
 
 def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, visibility: int = 0, team_ids: List[int] = None):
 	team_ids = list(dict.fromkeys(team_ids or []))
@@ -72,43 +104,59 @@ def remove_teams_from_project(db: Session, project_id: int, team_ids: List[int],
 	return {'status': True, 'message': 'Success'}
 
 
-def update_existing_project(db: Session, id: int=0, values: Dict={}):
+def update_existing_project(db: Session, id: int = 0, values: Dict = None, user_id: int = None):
 	project = get_just_single_project_by_id(db=db, id=id)
 	if project is None:
 		return {
 			'status': False,
-			'message': 'Success',
+			'message': 'Project not found',
 		}
-	values = process_schema_dictionary(info=values)
-	update_project(db=db, id=id, values=values)
+	if user_id is not None and project.created_by != user_id:
+		return {
+			'status': False,
+			'message': 'Only project creator can update project',
+		}
+	values = process_schema_dictionary(info=values or {})
+	if values:
+		update_project(db=db, id=id, values=values)
 	return {
 		'status': True,
 		'message': 'Success',
 	}
 
-def delete_existing_project(db: Session, id: int=0):
+def delete_existing_project(db: Session, id: int = 0, user_id: int = None):
+	project = get_just_single_project_by_id(db=db, id=id)
+	if project is None:
+		return {
+			'status': False,
+			'message': 'Project not found',
+		}
+	if user_id is not None and project.created_by != user_id:
+		return {
+			'status': False,
+			'message': 'Only project creator can delete project',
+		}
 	delete_project(db=db, id=id)
 	return {
 		'status': True,
 		'message': 'Success',
 	}
 
-def retrieve_projects(db: Session, filters: Dict={}, user_id: int=0, active: int = 0):
-	filters = dict(filters)
+def retrieve_projects(db: Session, filters: Dict = None, user_id: int = 0, active: int = 0, current_user_id: int = None):
+	filters = dict(filters) if filters else {}
 	if active == 1:
-		filters['ids'] = []
-		role_ids = get_role_ids_from_roles_users_by_user_id(db=db, user_id=user_id)
-		if len(role_ids) > 0:
-			team_ids = get_teams_ids_from_roles_using_role_ids(db=db, role_ids=role_ids)
-			project_ids = get_project_ids_from_teams_using_team_ids(db=db, team_ids=team_ids)
-			if len(project_ids) > 0:
-				filters['ids'] = project_ids
-	elif user_id > 0:
+		target_uid = current_user_id if current_user_id is not None else user_id
+		project_ids = _get_user_member_project_ids(db=db, user_id=target_uid)
+		filters['ids'] = project_ids
+	elif user_id and user_id > 0:
 		filters['created_by'] = user_id
+	if current_user_id is not None:
+		filters['visible_to_user_id'] = current_user_id
+		filters['visible_member_project_ids'] = _get_user_member_project_ids(db=db, user_id=current_user_id)
 	data = get_projects(db=db, filters=filters)
 	return paginate(data)
 
-def retrieve_single_project(db: Session, id: int=0):
+def retrieve_single_project(db: Session, id: int = 0, current_user_id: int = None):
 	project = get_single_project_by_id(db=db, id=id)
 	if project is None:
 		return {
@@ -116,12 +164,19 @@ def retrieve_single_project(db: Session, id: int=0):
 			'message': 'Project not found',
 			'data': None
 		}
-	else:
-		return {
-			'status': True,
-			'message': 'Success',
-			'data': project
-		}
+	if current_user_id is not None and project.visibility == 0 and project.created_by != current_user_id:
+		member_project_ids = _get_user_member_project_ids(db=db, user_id=current_user_id)
+		if project.id not in member_project_ids:
+			return {
+				'status': False,
+				'message': 'Project not found',
+				'data': None
+			}
+	return {
+		'status': True,
+		'message': 'Success',
+		'data': project
+	}
 
 def insert_new_role(db: Session, user_id: int, team_id: int, name: str, fee: float = 0.0, description: str = None, icon: str = None):
 	team = get_just_single_team_by_id(db=db, team_id=team_id)
@@ -273,13 +328,26 @@ def add_user_to_role(db: Session, actor_id: int, user_id: int=0, role_id: int=0,
 				}
 			else:
 				if check_user_has_role(db=db, user_id=user_id, role_id=role_id) == False:
-					create_role_user(db=db, user_id=user_id, role_id=role_id, invite_id=invite_id, status=1)
+					_assign_or_restore_role_user(db=db, user_id=user_id, role_id=role_id, invite_id=invite_id)
 				return {
 					'status': True,
 					'message': 'Success'
 				}
 
 def insert_new_milestone(db: Session, project_id: int, name: str, created_by: int, rank: int, start_date: str, end_date: str, description: str = None, assigned_to: int = None):
+	project = get_just_single_project_by_id(db=db, id=project_id)
+	if project is None:
+		return {
+			'status': False,
+			'message': 'Project not found',
+			'data': None,
+		}
+	if project.created_by != created_by:
+		return {
+			'status': False,
+			'message': 'Only project creator can create milestones',
+			'data': None,
+		}
 	start_date = process_date_string(date_str=start_date)
 	end_date = process_date_string(date_str=end_date)
 	milestone = create_milestone(db=db, project_id=project_id, name=name, created_by=created_by, description=description, rank=rank, start_date=start_date, end_date=end_date, assigned_to=assigned_to, status=1)
@@ -289,19 +357,46 @@ def insert_new_milestone(db: Session, project_id: int, name: str, created_by: in
 		'data': milestone,
 	}
 
-def update_existing_milestone(db: Session, id: int=0, values: Dict={}):
-	values = process_schema_dictionary(info=values)
+def update_existing_milestone(db: Session, id: int = 0, values: Dict = None, user_id: int = None):
+	milestone = get_single_milestone_by_id(db=db, id=id)
+	if milestone is None:
+		return {
+			'status': False,
+			'message': 'Milestone not found',
+		}
+	if user_id is not None and milestone.created_by != user_id:
+		project = get_just_single_project_by_id(db=db, id=milestone.project_id)
+		if project is None or project.created_by != user_id:
+			return {
+				'status': False,
+				'message': 'Only project creator can update milestones',
+			}
+	values = process_schema_dictionary(info=values or {})
 	if 'start_date' in values:
 		values['start_date'] = process_date_string(date_str=values['start_date'])
 	if 'end_date' in values:
 		values['end_date'] = process_date_string(date_str=values['end_date'])
-	update_milestone(db=db, id=id, values=values)
+	if values:
+		update_milestone(db=db, id=id, values=values)
 	return {
 		'status': True,
 		'message': 'Success',
 	}
 
-def delete_existing_milestone(db: Session, id: int=0):
+def delete_existing_milestone(db: Session, id: int = 0, user_id: int = None):
+	milestone = get_single_milestone_by_id(db=db, id=id)
+	if milestone is None:
+		return {
+			'status': False,
+			'message': 'Milestone not found',
+		}
+	if user_id is not None and milestone.created_by != user_id:
+		project = get_just_single_project_by_id(db=db, id=milestone.project_id)
+		if project is None or project.created_by != user_id:
+			return {
+				'status': False,
+				'message': 'Only project creator can delete milestones',
+			}
 	delete_milestone(db=db, id=id)
 	return {
 		'status': True,
@@ -328,154 +423,143 @@ def retrieve_single_milestone(db: Session, id: int=0):
 		}
 
 
-def send_invite(db: Session, user_id: int=0, team_id: int=0, role_id: int=0, email: str=None, full_name: str=None, message: str=None):
+def send_invite(db: Session, user_id: int = 0, team_id: int = 0, role_id: int = 0, email: str = None, full_name: str = None, message: str = None, background_tasks=None):
 	role = get_just_single_role_by_id(db=db, id=role_id)
 	if role is None or role.deleted_at is not None or role.team_id != team_id:
 		return {
 			'status': False,
 			'message': 'Role not found',
 		}
-	else:
-		team = get_just_single_team_by_id(db=db, team_id=role.team_id)
-		if team is None or team.deleted_at is not None:
-			return {
-				'status': False,
-				'message': 'Team not found',
-			}
-		else:
-			if team.created_by != user_id:
-				return {
-					'status': False,
-					'message': f'Only team creator can send invites {team.created_by} {user_id}',
-					'data': None
-				}
-			else:
-				if get_invite_by_email_and_team(db=db, email=email, team_id=team_id) == True:
-					return {
-						'status': False,
-						'message': 'Invite has already been sent',
-						'data': None,
-					}
-				else:
-					recipient_user_id = None
-					recipient_user = get_single_user_by_email(db=db, email=email)
-					if recipient_user is not None:
-						recipient_user_id = recipient_user.id
-					invite = create_invite(db=db, team_id=team_id, role_id=role_id, email=email, sent_by=user_id, full_name=full_name, message=message, user_id=recipient_user_id, status=0)
-					sub_title = f"You have been invited to join {team.name} as a {role.name}"
-					recipient_name = None
-					if full_name is None:
-						recipient_name = "Geeg invitee"
-					else:
-						recipient_name = full_name
-					msg = f"You have been invited to join {team.name} as a {role.name}, login to the Geeg app or register with this email to accept the invitation."
-					e_notification(email=email, title="Team Invitation", sub_title=sub_title, recipient_name=recipient_name, msg=msg)
-					return {
-						'status': True,
-						'message': 'Success',
-						'data': invite,
-					}
+	team = get_just_single_team_by_id(db=db, team_id=role.team_id)
+	if team is None or team.deleted_at is not None:
+		return {
+			'status': False,
+			'message': 'Team not found',
+		}
+	if team.created_by != user_id:
+		return {
+			'status': False,
+			'message': 'Only team creator can send invites',
+			'data': None
+		}
+	normalized_email = str(email).strip().lower() if email else ""
+	if get_invite_by_email_and_team(db=db, email=normalized_email, team_id=team_id, role_id=role_id):
+		return {
+			'status': False,
+			'message': 'Invite has already been sent',
+			'data': None,
+		}
+	recipient_user = get_single_user_by_email(db=db, email=email)
+	recipient_user_id = recipient_user.id if recipient_user is not None else None
+	invite = create_invite(db=db, team_id=team_id, role_id=role_id, email=email, sent_by=user_id, full_name=full_name, message=message, user_id=recipient_user_id, status=0)
+	sub_title = f"You have been invited to join {team.name} as a {role.name}"
+	recipient_name = "Geeg invitee" if full_name is None else full_name
+	msg = f"You have been invited to join {team.name} as a {role.name}, login to the Geeg app or register with this email to accept the invitation."
+	_dispatch_email(background_tasks, email=email, title="Team Invitation", sub_title=sub_title, recipient_name=recipient_name, msg=msg)
+	return {
+		'status': True,
+		'message': 'Success',
+		'data': invite,
+	}
 
 
-def accept_invite(db: Session, invite_id: int=0, user_id: int=0):
+def accept_invite(db: Session, invite_id: int = 0, user_id: int = 0, background_tasks=None):
 	invite = get_just_single_invite_by_id(db=db, id=invite_id)
-	if invite is None:
+	if invite is None or invite.deleted_at is not None:
 		return {
 			'status': False,
 			'message': 'Invite does not exists',
 		}
-	else:
-		if invite.status != 0:
-			return {
-				'status': False,
-				'message': 'Invite already processed',
-			}
-		else:
-			invite_email = invite.email
-			recipient_user = get_just_single_user_by_id(db=db, id=user_id)
-			if recipient_user is None:
-				return {
-					'status': False,
-					'message': 'Recipient does not exists',
-				}
-			else:
-				if recipient_user.email != invite_email:
-					return {
-						'status': False,
-						'message': 'Invalid invite',
-					}
-				else:
-					sender_user = get_just_single_user_by_id(db=db, id=invite.sent_by)
-					if sender_user is None:
-						return {
-							'status': False,
-							'message': 'Sender not found',
-						}
-					else:
-						if check_user_has_role(db=db, user_id=user_id, role_id=invite.role_id) != False:
-							return {
-								'status': False,
-								'message': 'Role already assigned',
-							}
-						create_role_user(db=db, user_id=user_id, role_id=invite.role_id, status=1)
-						team = get_just_single_team_by_id(db=db, team_id=invite.team_id)
-						role = get_just_single_role_by_id(db=db, id=invite.role_id)
-						update_invite(db=db, id=invite.id, values={'user_id': user_id, 'status': 1})
-						sub_title = f"Your invitation for the {team.name} has been accepted"
-						msg = f"{recipient_user.username} has accepted the role as {role.name} for the {team.name} team."
-						e_notification(email=sender_user.email, title="Team Role Acceptance", sub_title=sub_title, recipient_name=sender_user.username, msg=msg)
-						return {
-							'status': True,
-							'message': 'Success',
-						}
+	if invite.status != 0:
+		return {
+			'status': False,
+			'message': 'Invite already processed',
+		}
+	recipient_user = get_just_single_user_by_id(db=db, id=user_id)
+	if recipient_user is None:
+		return {
+			'status': False,
+			'message': 'Recipient does not exists',
+		}
+	if recipient_user.email.strip().lower() != invite.email.strip().lower():
+		return {
+			'status': False,
+			'message': 'Invalid invite',
+		}
+	sender_user = get_just_single_user_by_id(db=db, id=invite.sent_by)
+	if sender_user is None:
+		return {
+			'status': False,
+			'message': 'Sender not found',
+		}
+	team = get_just_single_team_by_id(db=db, team_id=invite.team_id)
+	role = get_just_single_role_by_id(db=db, id=invite.role_id)
+	if team is None or team.deleted_at is not None or team.status != 1:
+		return {
+			'status': False,
+			'message': 'Team not found or inactive',
+		}
+	if role is None or role.deleted_at is not None or role.status != 1:
+		return {
+			'status': False,
+			'message': 'Role not found or inactive',
+		}
+	if check_user_has_role(db=db, user_id=user_id, role_id=invite.role_id):
+		return {
+			'status': False,
+			'message': 'Role already assigned',
+		}
+	_assign_or_restore_role_user(db=db, user_id=user_id, role_id=invite.role_id, invite_id=invite.id)
+	update_invite(db=db, id=invite.id, values={'user_id': user_id, 'status': 1})
+	sub_title = f"Your invitation for the {team.name} has been accepted"
+	msg = f"{recipient_user.username or recipient_user.email} has accepted the role as {role.name} for the {team.name} team."
+	_dispatch_email(background_tasks, email=sender_user.email, title="Team Role Acceptance", sub_title=sub_title, recipient_name=sender_user.username, msg=msg)
+	return {
+		'status': True,
+		'message': 'Success',
+	}
 
 
-
-def reject_invite(db: Session, invite_id: int=0, user_id: int=0):
+def reject_invite(db: Session, invite_id: int = 0, user_id: int = 0, background_tasks=None):
 	invite = get_just_single_invite_by_id(db=db, id=invite_id)
-	if invite is None:
+	if invite is None or invite.deleted_at is not None:
 		return {
 			'status': False,
 			'message': 'Invite does not exists',
 		}
-	else:
-		if invite.status != 0:
-			return {
-				'status': False,
-				'message': 'Invite already processed',
-			}
-		else:
-			invite_email = invite.email
-			recipient_user = get_just_single_user_by_id(db=db, id=user_id)
-			if recipient_user is None:
-				return {
-					'status': False,
-					'message': 'Recipient does not exists',
-				}
-			else:
-				if recipient_user.email != invite_email:
-					return {
-						'status': False,
-						'message': 'Invalid invite',
-					}
-				else:
-					sender_user = get_just_single_user_by_id(db=db, id=invite.sent_by)
-					if sender_user is None:
-						return {
-							'status': False,
-							'message': 'Sender not found',
-						}
-					else:
-						team = get_just_single_team_by_id(db=db, team_id=invite.team_id)
-						role = get_just_single_role_by_id(db=db, id=invite.role_id)
-						update_invite(db=db, id=invite.id, values={'status': 2})
-						sub_title = f"Your invitation for the {team.name} has been rejected"
-						msg = f"{recipient_user.username} has rejected the role as {role.name} for the {team.name} team."
-						e_notification(email=sender_user.email, title="Team Role Acceptance", sub_title=sub_title, recipient_name=sender_user.username, msg=msg)
-						return {
-							'status': True,
-							'message': 'Success',
-						}
+	if invite.status != 0:
+		return {
+			'status': False,
+			'message': 'Invite already processed',
+		}
+	recipient_user = get_just_single_user_by_id(db=db, id=user_id)
+	if recipient_user is None:
+		return {
+			'status': False,
+			'message': 'Recipient does not exists',
+		}
+	if recipient_user.email.strip().lower() != invite.email.strip().lower():
+		return {
+			'status': False,
+			'message': 'Invalid invite',
+		}
+	sender_user = get_just_single_user_by_id(db=db, id=invite.sent_by)
+	if sender_user is None:
+		return {
+			'status': False,
+			'message': 'Sender not found',
+		}
+	team = get_just_single_team_by_id(db=db, team_id=invite.team_id)
+	role = get_just_single_role_by_id(db=db, id=invite.role_id)
+	update_invite(db=db, id=invite.id, values={'status': 2})
+	if team is not None and role is not None:
+		sub_title = f"Your invitation for the {team.name} has been rejected"
+		msg = f"{recipient_user.username or recipient_user.email} has rejected the role as {role.name} for the {team.name} team."
+		_dispatch_email(background_tasks, email=sender_user.email, title="Team Role Rejection", sub_title=sub_title, recipient_name=sender_user.username, msg=msg)
+	return {
+		'status': True,
+		'message': 'Success',
+	}
 
 def delete_existing_invite(db: Session, id: int=0, user_id: int=0):
 	invite = get_just_single_invite_by_id(db=db, id=id)
@@ -495,11 +579,11 @@ def delete_existing_invite(db: Session, id: int=0, user_id: int=0):
 		'message': 'Success',
 	}
 
-def retrieve_invites(db: Session, filters: Dict={}):
-	data = get_invites(db=db, filters=filters)
+def retrieve_invites(db: Session, filters: Dict = None):
+	data = get_invites(db=db, filters=filters or {})
 	return paginate(data)
 
-def retrieve_single_invite(db: Session, id: int=0):
+def retrieve_single_invite(db: Session, id: int = 0, user_id: int = None, user_email: str = None):
 	invite = get_single_invite_by_id(db=db, id=id)
 	if invite is None:
 		return {
@@ -507,12 +591,20 @@ def retrieve_single_invite(db: Session, id: int=0):
 			'message': 'Invite not found',
 			'data': None
 		}
-	else:
-		return {
-			'status': True,
-			'message': 'Success',
-			'data': invite
-		}
+	if user_id is not None and user_email is not None:
+		is_sender = invite.sent_by == user_id
+		is_recipient = invite.email.strip().lower() == user_email.strip().lower()
+		if not (is_sender or is_recipient):
+			return {
+				'status': False,
+				'message': 'Invite not found',
+				'data': None
+			}
+	return {
+		'status': True,
+		'message': 'Success',
+		'data': invite
+	}
 
 def insert_new_team(db: Session, name: str, created_by: int, description: str = None, roles: List[Dict[str, Any]] = None):
 	team = create_team(db=db, name=name, created_by=created_by, values={'description': description, 'status': 1})

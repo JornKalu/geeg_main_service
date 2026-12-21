@@ -13,13 +13,11 @@ config = load_env_config()
 
 SQLALCHEMY_DATABASE_URL  = config['cleardb_database_url']
 
-engine = create_engine(SQLALCHEMY_DATABASE_URL, pool_recycle=60)
+engine = create_engine(SQLALCHEMY_DATABASE_URL, pool_recycle=60, pool_pre_ping=True)
 
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=True)
 
 Base = declarative_base()
-
-session = SessionLocal()
 
 _last_check = 0
 _cached_flag = "0"
@@ -29,22 +27,13 @@ def get_db():
     try:
         yield db
         db.commit()
-    except:
+    except Exception:
         db.rollback()
         raise
     finally:
         db.close()
 
-def get_session():
-    session = SessionLocal()
-    try:
-        yield session
-        session.commit()
-    except:
-        session.rollback()
-        raise
-    finally:
-        session.close()
+get_session = get_db
 
 def get_laravel_datetime():
     now = datetime.now()

@@ -48,13 +48,14 @@ class Transaction(Base):
     )
 
 
-def create_transaction(db: Session, transaction_type: str, reference: str, amount: float, total_amount: float, values: Dict = {}, commit: bool = False):
+def create_transaction(db: Session, transaction_type: str, reference: str, amount: float, total_amount: float, values: Dict = None, commit: bool = False):
+    extra_values = dict(values) if values else {}
     transaction = Transaction(
         transaction_type=transaction_type,
         reference=reference,
         amount=amount,
         total_amount=total_amount,
-        **values,
+        **extra_values,
         created_at=get_laravel_datetime(),
         updated_at=get_laravel_datetime()
     )
@@ -67,9 +68,10 @@ def create_transaction(db: Session, transaction_type: str, reference: str, amoun
     return transaction
 
 
-def update_transaction(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Transaction).filter_by(id=id).update(values)
+def update_transaction(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Transaction).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -99,12 +101,18 @@ def force_delete_transaction(db: Session, id: int = 0, commit: bool = False):
     return True
 
 
-def get_single_transaction_by_id(db: Session, id: int = 0):
-    return db.query(Transaction).filter_by(id=id).first()
+def get_single_transaction_by_id(db: Session, id: int = 0, for_update: bool = False):
+    query = db.query(Transaction).filter_by(id=id, deleted_at=None)
+    if for_update:
+        query = query.with_for_update()
+    return query.first()
 
 
-def get_transaction_by_reference(db: Session, reference: str):
-    return db.query(Transaction).filter_by(reference=reference, deleted_at=None).first()
+def get_transaction_by_reference(db: Session, reference: str, for_update: bool = False):
+    query = db.query(Transaction).filter_by(reference=reference, deleted_at=None)
+    if for_update:
+        query = query.with_for_update()
+    return query.first()
 
 def get_transaction_by_external_reference(db: Session, external_reference: str):
     return db.query(Transaction).filter_by(external_reference=external_reference, deleted_at=None).first()
@@ -119,7 +127,8 @@ def get_user_transaction_history(db: Session, user_id: int):
     ).order_by(desc(Transaction.created_at)).all()
 
 
-def get_transactions(db: Session, filters: Dict = {}):
+def get_transactions(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(Transaction).filter(Transaction.deleted_at == None)
     
     if 'status' in filters:

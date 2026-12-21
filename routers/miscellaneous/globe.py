@@ -13,27 +13,27 @@ router = APIRouter(
 )
 
 @router.get("/countries", response_model=Page[CountryModel], responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def countries_get_all(request: Request, db: Session = Depends(get_db), name: str = Query(None), status: int = Query(None)):
+def countries_get_all(request: Request, db: Session = Depends(get_db), name: str = Query(None), status: int = Query(None)):
     filters = {}
     if name:
         filters['name'] = name
-    if status:
+    if status is not None:
         filters['status'] = status
     return retrieve_countries(db=db, filters=filters)
 
 @router.get("/countries/get_single/{country_id}", response_model=CountryResponseModel, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def countries_get_single(request: Request, db: Session = Depends(get_db), country_id: int = 0):
+def countries_get_single(request: Request, db: Session = Depends(get_db), country_id: int = 0):
     return retrieve_single_country(db=db, id=country_id)
 
 @router.get("/currencies", response_model=Page[CurrencyModel], responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def currencies_get_all(request: Request, db: Session = Depends(get_db), name: str = Query(None), status: int = Query(None)):
+def currencies_get_all(request: Request, db: Session = Depends(get_db), name: str = Query(None), status: int = Query(None)):
     filters = {}
     if name:
         filters['name'] = name
-    if status:
+    if status is not None:
         filters['status'] = status
     return retrieve_currencies(db=db, filters=filters)
 
 @router.get("/currencies/get_single/{currency_id}", response_model=CurrencyResponseModel, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def currencies_get_single(request: Request, db: Session = Depends(get_db), currency_id: int = 0):
+def currencies_get_single(request: Request, db: Session = Depends(get_db), currency_id: int = 0):
     return retrieve_single_currency(db=db, id=currency_id)

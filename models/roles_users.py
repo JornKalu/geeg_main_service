@@ -51,9 +51,10 @@ def create_role_user(db: Session, role_id: int, user_id: int, invite_id: int = N
     return role_user
 
 
-def update_role_user(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Role_User).filter_by(id=id).update(values)
+def update_role_user(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Role_User).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -87,7 +88,8 @@ def get_single_role_user_by_id(db: Session, id: int = 0):
     return db.query(Role_User).filter_by(id=id).first()
 
 
-def get_roles_users(db: Session, filters: Dict = {}):
+def get_roles_users(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(Role_User).filter(Role_User.deleted_at == None)
     
     if 'role_id' in filters:
@@ -113,6 +115,13 @@ def get_role_ids_from_roles_users_by_user_id(db: Session, user_id: int=0):
         )
     )
     return db.execute(stmt).scalars().all()
+
+
+def get_only_single_role_user(db: Session, user_id: int, role_id: int):
+    """
+    Fetches a (role_id, user_id) row including soft-deleted rows so unique constraints can be restored cleanly.
+    """
+    return db.query(Role_User).filter_by(user_id=user_id, role_id=role_id).first()
 
 
 def check_user_has_role(db: Session, user_id: int, role_id: int):

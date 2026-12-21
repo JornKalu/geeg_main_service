@@ -1,95 +1,107 @@
-from typing import Dict, List
-import jwt 
-from fastapi import HTTPException, Security, Depends, status, Request
+from typing import Dict
+import jwt
+from fastapi import HTTPException, Security, Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from passlib.context import CryptContext
 from pwdlib import PasswordHash
-from datetime import datetime, timedelta, UTC, timezone
+from datetime import datetime, timedelta, timezone
 import dateparser
 import time
 from settings.config import load_env_config
-from database.db import get_session, get_db
-from database.model import get_just_single_user_by_id
+from database.db import get_db
+from models.users import User
 from sqlalchemy.orm import Session
-import hashlib
-import json
-from authlib.integrations.starlette_client import OAuth
-import sys, traceback
-import os
-import requests
 
 config = load_env_config()
 
-def get_next_few_minutes(minutes: int=0):
+def get_next_few_minutes(minutes: int = 0):
     current_time = datetime.now()
     future_time = current_time + timedelta(minutes=minutes)
     return future_time.strftime("%Y-%m-%d %H:%M:%S")
 
-def check_if_time_as_pass_now(time_str: str = None):
-    date_parsed = dateparser.parse(str(time_str), date_formats=['%d-%m-%Y %H:%M:%S'])
-    time_tz = time.mktime(date_parsed.timetuple())
-    time_tz = int(time_tz)
-    current_tz = int(time.time())
-    if current_tz >= time_tz:
+def check_if_time_as_pass_now(time_str=None):
+    if time_str is None:
         return True
+    if isinstance(time_str, datetime):
+        dt = time_str
     else:
-        return False
+        raw = str(time_str).strip()
+        dt = None
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%d-%m-%Y %H:%M:%S"):
+            try:
+                dt = datetime.strptime(raw, fmt)
+                break
+            except ValueError:
+                continue
+        if dt is None:
+            dt = dateparser.parse(raw)
+        if dt is None:
+            return True
+    if dt.tzinfo is not None:
+        time_tz = int(dt.timestamp())
+    else:
+        time_tz = int(time.mktime(dt.timetuple()))
+    return int(time.time()) >= time_tz
 
 class AuthHandler():
     security = HTTPBearer()
-    # pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-    # pwd_context = CryptContext(schemes=["bcrypt_sha256"], deprecated="auto")
-    secret = config['secret_key']
+    secret = config.get('secret_key')
     password_hash = PasswordHash.recommended()
 
     def get_password_hash(self, password: str = None):
-        # print(f"Password length (chars): {len(password)}")
-        # print(f"Password length (bytes): {len(password.encode('utf-8'))}")
-        # print(f"Password repr: {repr(password)}")
-        # return self.pwd_context.hash(password)
         return self.password_hash.hash(password)
-    
-    def verify_password(self, plain_password: str=None, hashed_password: str=None):
-        # return self.pwd_context.verify(plain_password, hashed_password)
-        return self.password_hash.verify(plain_password, hashed_password)
 
-    def encode_token(self, db: Session, user: Dict={}):
+    def verify_password(self, plain_password: str = None, hashed_password: str = None):
+        if not plain_password or not hashed_password or str(hashed_password).startswith("!"):
+            return False
+        try:
+            return self.password_hash.verify(plain_password, hashed_password)
+        except Exception:
+            return False
+
+    def encode_token(self, db: Session, user: Dict = None):
+        if not self.secret:
+            raise HTTPException(status_code=500, detail="Server authentication secret is not configured")
+        user = user or {}
+        now = datetime.now(timezone.utc)
         payload = {
-            'exp': datetime.now(timezone.utc) + timedelta(days=365),
-            'iat': datetime.now(timezone.utc),
+            'exp': now + timedelta(days=365),
+            'iat': now,
             'sub': str(user['id'])
-            # 'sub': json.dumps(user['id'])
         }
-        expired_at = (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y/%m/%d %H:%M:%S")
         token = jwt.encode(payload, self.secret, algorithm="HS256")
         if isinstance(token, bytes):
             token = token.decode('utf-8')
         return token
 
     def decode_token(self, db: Session, token: str = None):
+        if not self.secret:
+            raise HTTPException(status_code=500, detail="Server authentication secret is not configured")
         try:
             if isinstance(token, bytes):
                 token = token.decode('utf-8')
             payload = jwt.decode(token, self.secret, algorithms=["HS256"])
-            # sub_data = json.loads(payload['sub'])
-            # user_id = sub_data['id']
             user_id = int(payload['sub'])
 
-            user = get_just_single_user_by_id(db=db, id=user_id)
-            if user is None:
+            # Lightweight column query avoids triggering heavy User selectin relationships & subqueries on every request
+            user_row = (
+                db.query(User.id, User.email, User.status)
+                .filter(User.id == user_id, User.deleted_at.is_(None))
+                .first()
+            )
+            if user_row is None:
                 raise HTTPException(status_code=401, detail='User does not exist')
-            
+            if user_row.status == 0:
+                raise HTTPException(status_code=401, detail='Account is locked')
+
             return {
-                'id': user.id,
-                # 'username': user.username,
-                # 'phone_number': user.phone_number,
-                'email': user.email,
+                'id': user_row.id,
+                'email': user_row.email,
             }
-        
+
         except jwt.ExpiredSignatureError:
             raise HTTPException(status_code=401, detail='Signature has expired')
-        except jwt.InvalidTokenError:
-            raise HTTPException(status_code=401, detail="Invalid token:" + str(token))
+        except (jwt.InvalidTokenError, ValueError, KeyError):
+            raise HTTPException(status_code=401, detail="Invalid token")
 
     def auth_wrapper(self, db: Session = Depends(get_db), auth: HTTPAuthorizationCredentials = Security(security)):
         return self.decode_token(db, auth.credentials)

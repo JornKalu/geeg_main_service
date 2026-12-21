@@ -12,13 +12,15 @@ def insert_new_bank_account(db: Session, user_id: int, account_name: str, accoun
     Inserts a new bank account for a user.
     """
     bank_account = create_bank_account(db=db, user_id=user_id, account_name=account_name, account_number=account_number, bank_name=bank_name, bank_code=bank_code, is_default=is_default, status=1)
+    if is_default:
+        set_default_bank_account(db=db, user_id=user_id, account_id=bank_account.id)
     return {
         'status': True,
         'message': 'Success',
         'data': bank_account
     }
 
-def update_existing_bank_account(db: Session, id: int, user_id: int, values: Dict = {}):
+def update_existing_bank_account(db: Session, id: int, user_id: int, values: Dict = None):
     """
     Updates an existing bank account.
     """
@@ -33,8 +35,11 @@ def update_existing_bank_account(db: Session, id: int, user_id: int, values: Dic
             'status': False,
             'message': 'You are not authorized to update this bank account',
         }
-    values = process_schema_dictionary(info=values)
+    values = process_schema_dictionary(info=values or {})
+    is_default = values.get('is_default')
     update_bank_account(db=db, id=id, values=values)
+    if is_default:
+        set_default_bank_account(db=db, user_id=user_id, account_id=id)
     return {
         'status': True,
         'message': 'Success',
@@ -61,12 +66,13 @@ def delete_existing_bank_account(db: Session, id: int, user_id: int):
         'message': 'Success',
     }
 
-def retrieve_bank_accounts(db: Session, user_id: int, filters: Dict = {}):
+def retrieve_bank_accounts(db: Session, user_id: int, filters: Dict = None):
     """
     Retrieves all bank accounts for a given user.
     """
-    filters['user_id'] = user_id
-    data = get_bank_accounts(db=db, filters=filters)
+    query_filters = dict(filters) if filters else {}
+    query_filters['user_id'] = user_id
+    data = get_bank_accounts(db=db, filters=query_filters)
     return paginate(data)
 
 def retrieve_single_bank_account(db: Session, id: int, user_id: int):
@@ -125,9 +131,14 @@ def process_external_bank_transfer(
     Handles transferring funds from a user's wallet to an external bank account.
     Designed for FastAPI generators with auto-commit enabled.
     """
-    transfer_amount = Decimal(str(amount))
-    if transfer_amount <= Decimal('0.00'):
-        return {'status': False, 'message': 'Transfer amount must be greater than zero'}
+    try:
+        transfer_amount = Decimal(str(amount))
+    except Exception:
+        return {'status': False, 'message': 'Invalid transfer amount', 'data': None}
+
+    if not transfer_amount.is_finite() or transfer_amount <= Decimal('0.00'):
+        return {'status': False, 'message': 'Transfer amount must be greater than zero', 'data': None}
+    transfer_amount = transfer_amount.quantize(Decimal('0.01'))
 
     bank_account = get_just_single_bank_account_by_id(db, id=bank_account_id)
     if not bank_account:
@@ -136,33 +147,39 @@ def process_external_bank_transfer(
     if bank_account.user_id != user_id:
         return {'status': False, 'message': 'You are not authorized to use this bank account', 'data': None}
 
+    if bank_account.status != 1:
+        return {'status': False, 'message': 'Selected bank account is inactive', 'data': None}
+
     # =================================================================
-    # PHASE 1: THE ATOMIC STAGE (Flush to DB, do not commit yet)
+    # PHASE 1: ATOMIC DEBIT & COMMIT (Release DB row lock before network call)
     # =================================================================
     try:
-        # 1. Grab the wallet and slap a FOR UPDATE SQL lock on it.
         locked_wallet = get_wallet_by_user_id(db=db, user_id=user_id, for_update=True)
 
         if not locked_wallet:
             return {'status': False, 'message': 'User wallet not found', 'data': None}
 
-        current_balance = Decimal(str(locked_wallet.balance))
+        if locked_wallet.status != 1:
+            return {'status': False, 'message': 'User wallet is inactive or frozen', 'data': None}
+
+        current_balance = Decimal(str(locked_wallet.balance)).quantize(Decimal('0.01'))
         if current_balance < transfer_amount:
             return {'status': False, 'message': 'Insufficient wallet balance', 'data': None}
 
         reference = generate_transaction_reference(tran_type="external_transfer")
         new_balance = current_balance - transfer_amount
+        wallet_id = locked_wallet.id
 
-        # 2. Stage the debit. Your helper calls db.flush() when commit=False.
         update_wallet(
-            db=db, 
-            id=locked_wallet.id, 
-            values={'balance': new_balance}
+            db=db,
+            id=wallet_id,
+            values={'balance': new_balance},
+            commit=False
         )
 
         transaction_data = {
             'from_user_id': user_id,
-            'from_wallet_id': locked_wallet.id,
+            'from_wallet_id': wallet_id,
             'bank_account_id': bank_account_id,
             'provider': 'korapay',
             'narration': narration if narration else f"Withdrawal to {bank_account.bank_name} ({bank_account.account_number})",
@@ -174,23 +191,23 @@ def process_external_bank_transfer(
             'external_bank_name': bank_account.bank_name
         }
 
-        # 3. Stage the transaction log. Your helper calls db.flush() when commit=False.
         transaction = create_transaction(
             db=db,
             transaction_type='external_transfer',
             reference=reference,
             amount=transfer_amount,
-            total_amount=transfer_amount, 
-            values=transaction_data
+            total_amount=transfer_amount,
+            values=transaction_data,
+            commit=True
         )
+        transaction_id = transaction.id
 
     except SQLAlchemyError:
-        # If staging fails, your FastAPI get_db() will catch the router exception 
-        # and hit db.rollback() automatically.
+        db.rollback()
         return {'status': False, 'message': 'Database error staging transaction.', 'data': None}
 
     # =================================================================
-    # PHASE 2: THE NETWORK CALL (Row remains locked in memory)
+    # PHASE 2: THE NETWORK CALL (No DB row lock held)
     # =================================================================
     try:
         payout_response = payout_bank_transfer(
@@ -202,9 +219,7 @@ def process_external_bank_transfer(
             customer_name=bank_account.account_name,
             narration=narration or "Geeg Withdraw"
         )
-    except Exception as net_err:
-        # Gateway timed out. Return True. 
-        # When this function ends, get_db() will commit the 'pending' transaction.
+    except Exception:
         return {
             'status': True,
             'message': 'Transfer initiated; awaiting gateway verification.',
@@ -214,37 +229,69 @@ def process_external_bank_transfer(
     # =================================================================
     # PHASE 3: RECONCILIATION
     # =================================================================
-    if not payout_response.get('status'):
-        # Instant rejection by KoraPay (e.g. Bank Account Blocked)
-        # We undo our staged math right here in the open transaction session.
-        refund_balance = Decimal(str(locked_wallet.balance)) + transfer_amount
-        
-        update_wallet(db, id=locked_wallet.id, values={'balance': refund_balance}, commit=False)
-        update_transaction(
-            db, 
-            id=transaction.id, 
-            values={'status': 2, 'meta_data': payout_response}
-        )
-
+    # Network timeout or transport error: do NOT refund (gateway may have executed payout)
+    if payout_response.get('network_error') or not payout_response.get('status'):
         return {
-            'status': False, 
-            'message': payout_response.get('message', 'Transfer rejected by payment provider'),
-            'data': payout_response.get('data')
+            'status': True,
+            'message': 'Transfer initiated; awaiting gateway verification.',
+            'data': transaction
         }
 
-    # Kora accepted it into their queue!
-    kora_data = payout_response.get('data', {})
-    update_transaction(
-        db,
-        id=transaction.id,
-        values={
-            'external_reference': kora_data.get('reference'),
-            'meta_data': payout_response
-        }
+    status_code = payout_response.get('status_code', 0)
+    kora_body = payout_response.get('data')
+    is_definitive_rejection = (
+        status_code in (400, 401, 403, 422)
+        or (isinstance(kora_body, dict) and kora_body.get('status') is False)
     )
 
+    if is_definitive_rejection:
+        # Lock transaction and wallet to safely refund (idempotent against concurrent webhooks)
+        locked_tx = get_single_transaction_by_id(db=db, id=transaction_id, for_update=True)
+        if locked_tx and locked_tx.status == 0:
+            locked_wallet = get_wallet_by_user_id(db=db, user_id=user_id, for_update=True)
+            if locked_wallet:
+                refund_balance = Decimal(str(locked_wallet.balance)).quantize(Decimal('0.01')) + transfer_amount
+                update_wallet(db, id=locked_wallet.id, values={'balance': refund_balance}, commit=False)
+            update_transaction(
+                db,
+                id=transaction_id,
+                values={'status': 2, 'meta_data': payout_response},
+                commit=True
+            )
+        msg = (
+            kora_body.get('message', 'Transfer rejected by payment provider')
+            if isinstance(kora_body, dict)
+            else 'Transfer rejected by payment provider'
+        )
+        return {
+            'status': False,
+            'message': msg,
+            'data': kora_body
+        }
+
+    if status_code >= 500:
+        # Ambiguous gateway 5xx: leave pending for webhook/reconciliation
+        return {
+            'status': True,
+            'message': 'Transfer initiated; awaiting gateway verification.',
+            'data': transaction
+        }
+
+    # KoraPay accepted the payout into their queue
+    kora_nested = kora_body.get('data') if isinstance(kora_body, dict) and isinstance(kora_body.get('data'), dict) else {}
+    update_transaction(
+        db,
+        id=transaction_id,
+        values={
+            'external_reference': kora_nested.get('reference'),
+            'meta_data': payout_response
+        },
+        commit=True
+    )
+
+    db.refresh(transaction)
     return {
         'status': True,
         'message': 'Success',
-        'data': get_single_transaction_by_id(db=db, id=transaction.id)
+        'data': transaction
     }

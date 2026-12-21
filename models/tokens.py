@@ -45,36 +45,40 @@ def create_token(db: Session, token_type: str, token_value: str, user_id: int = 
     return token
 
 
-def update_token(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Token).filter_by(id=id).update(values)
+def update_token(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Token).filter_by(id=id).update(update_values)
     if commit == False:
         db.flush()
     else:
         db.commit()
     return True
 
-def update_token_by_user_id(db: Session, user_id: int, values: Dict={}, commit: bool=False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Token).filter(Token.user_id == user_id).update(values)
+def update_token_by_user_id(db: Session, user_id: int, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Token).filter(Token.user_id == user_id).update(update_values)
     if commit == False:
         db.flush()
     else:
         db.commit()
     return True
 
-def update_token_by_user_id_and_token_type(db: Session, user_id: int=0, token_type: str=None, values: Dict={}, commit: bool=False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Token).filter(and_(Token.user_id == user_id, Token.token_type == token_type)).update(values)
+def update_token_by_user_id_and_token_type(db: Session, user_id: int = 0, token_type: str = None, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Token).filter(and_(Token.user_id == user_id, Token.token_type == token_type)).update(update_values)
     if commit == False:
         db.flush()
     else:
         db.commit()
     return True
 
-def update_token_email(db: Session, email: str=None, values: Dict={}, commit: bool=False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Token).filter(Token.email == email).update(values)
+def update_token_email(db: Session, email: str = None, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Token).filter(Token.email == email).update(update_values)
     if commit == False:
         db.flush()
     else:
@@ -108,7 +112,8 @@ def get_single_token_by_id(db: Session, id: int = 0):
     return db.query(Token).filter_by(id=id).first()
 
 
-def get_tokens(db: Session, filters: Dict = {}):
+def get_tokens(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(Token).filter(Token.deleted_at == None)
     if 'user_id' in filters:
         query = query.filter_by(user_id=filters['user_id'])
@@ -124,7 +129,7 @@ def get_tokens(db: Session, filters: Dict = {}):
 
 
 def get_tokens_by_user_id(db: Session, user_id: int = 0):
-    return db.query(Token).filter_by(user_device_id = user_id).filter(Token.deleted_at == None).order_by(desc(Token.id))
+    return db.query(Token).filter_by(user_id=user_id).filter(Token.deleted_at == None).order_by(desc(Token.id))
 
 def get_latest_user_token(db: Session, user_id: int = 0):
     return db.query(Token).filter(and_(Token.user_id == user_id, Token.deleted_at == None)).order_by(desc(Token.id)).first()

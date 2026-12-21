@@ -11,13 +11,18 @@ router = APIRouter(
 )
 
 @router.post("/transfer", response_model=PlainResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def wallet_to_wallet_transfer(payload: WalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
+def wallet_to_wallet_transfer(payload: WalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
     """
     Endpoint to transfer funds between two user wallets.
     """
+    if payload.from_user_id != user['id']:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Unauthorized: cannot transfer from another user's wallet"
+        )
     result = process_wallet_to_wallet_transfer(
         db,
-        from_user_id=payload.from_user_id,
+        from_user_id=user['id'],
         to_user_id=payload.to_user_id,
         amount=payload.amount,
         narration=payload.narration
@@ -30,15 +35,20 @@ async def wallet_to_wallet_transfer(payload: WalletTransferRequest, user=Depends
     return result
 
 @router.post("/bulk-transfer", response_model=PlainResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def bulk_wallet_to_wallet_transfer(payload: BulkWalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
+def bulk_wallet_to_wallet_transfer(payload: BulkWalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
     """
     Endpoint to perform multiple wallet-to-wallet transfers from a single sender to multiple recipients.
     This operation is atomic: if any individual transfer fails, the entire bulk operation is rolled back.
     """
+    if payload.from_user_id != user['id']:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Unauthorized: cannot transfer from another user's wallet"
+        )
     transfers_data = [t.model_dump() for t in payload.transfers]
     result = process_bulk_wallet_to_wallet_transfer(
         db,
-        from_user_id=payload.from_user_id,
+        from_user_id=user['id'],
         transfers=transfers_data
     )
     if not result.get('status'):
@@ -51,7 +61,7 @@ async def bulk_wallet_to_wallet_transfer(payload: BulkWalletTransferRequest, use
     
 
 @router.post("/project-bulk-transfer", response_model=PlainResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def bulk_project_wallet_to_wallet_transfer(payload: BulkProjectWalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
+def bulk_project_wallet_to_wallet_transfer(payload: BulkProjectWalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
     """
     Endpoint to perform multiple wallet-to-wallet transfers from a single sender to multiple recipients.
     This operation is atomic: if any individual transfer fails, the entire bulk operation is rolled back.
@@ -60,11 +70,13 @@ async def bulk_project_wallet_to_wallet_transfer(payload: BulkProjectWalletTrans
     result = process_bulk_project_wallet_to_wallet_transfer(
         db,
         project_id=payload.project_id,
-        transfers=transfers_data
+        transfers=transfers_data,
+        user_id=user['id']
     )
     if not result.get('status'):
+        code = status.HTTP_403_FORBIDDEN if "Unauthorized" in (result.get('message') or "") else status.HTTP_400_BAD_REQUEST
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=code,
             detail=result.get('message')
         )
     
@@ -72,14 +84,14 @@ async def bulk_project_wallet_to_wallet_transfer(payload: BulkProjectWalletTrans
     
 
 @router.post("/generate-virtual-account", response_model=GenerateVirtualAccountResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def create_virtual_account(payload: GenerateVirtualAccountRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
+def create_virtual_account(payload: GenerateVirtualAccountRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
     """
     Endpoint to generate a KoraPay virtual account for a user.
     """
-    return generate_virtual_account_number(db, wallet_id=payload.wallet_id)
+    return generate_virtual_account_number(db, wallet_id=payload.wallet_id, user_id=user['id'])
 
 @router.post("/project/deposit", response_model=PlainResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def deposit_to_project_wallet(payload: ProjectWalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
+def deposit_to_project_wallet(payload: ProjectWalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
     """
     Endpoint to transfer funds from the authenticated user's wallet to a project's wallet.
     """
@@ -98,7 +110,7 @@ async def deposit_to_project_wallet(payload: ProjectWalletTransferRequest, user=
     return result
 
 @router.post("/project/withdraw", response_model=PlainResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def withdraw_from_project_wallet(payload: ProjectWalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
+def withdraw_from_project_wallet(payload: ProjectWalletTransferRequest, user=Depends(auth.auth_wrapper), db: Session = Depends(get_session)):
     """
     Endpoint to transfer funds from a project's wallet back to the creator's personal wallet.
     """

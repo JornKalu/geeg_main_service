@@ -6,34 +6,53 @@ from modules.utils.auth import AuthHandler, get_next_few_minutes, check_if_time_
 from modules.messaging.email import e_send_token
 from settings.config import load_env_config
 from sqlalchemy.orm import Session
-import random, datetime, sys, traceback, requests, jwt
-import datetime
-import random
-import sys, traceback
+import hmac
+import logging
+import secrets
+import requests
+import jwt
+from jwt import PyJWKClient
+
+logger = logging.getLogger(__name__)
 
 auth = AuthHandler()
 env_config = load_env_config()
+_apple_jwk_client = PyJWKClient("https://appleid.apple.com/auth/keys")
+SOCIAL_REQUEST_TIMEOUT = (5, 15)
+
+
+def _generate_otp() -> str:
+    return f"{secrets.randbelow(900000) + 100000}"
+
+
+def _make_unusable_password() -> str:
+    return f"!{secrets.token_hex(32)}"
 
 
 def verify_social_token(provider: str, token: str):
     """
     Verifies the social token with the respective provider.
-    Returns user data dictionary if valid, None otherwise.
+    Returns user data dictionary if valid, error dict otherwise.
     """
     try:
         if provider == 'google':
-            response = requests.get(f"https://oauth2.googleapis.com/tokeninfo?id_token={token}")
+            response = requests.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"id_token": token},
+                timeout=SOCIAL_REQUEST_TIMEOUT,
+            )
             if response.status_code == 200:
                 data = response.json()
-                # Check that the token was intended for our app
                 if data.get('aud') == env_config['google_client_id']:
+                    email_verified = str(data.get('email_verified', '')).lower() == 'true'
                     return {
                         'status': True,
                         'message': 'Success',
                         'status_code': response.status_code,
-                        'data':{
+                        'data': {
                             'provider_id': data.get('sub'),
                             'email': data.get('email'),
+                            'email_verified': email_verified,
                             'first_name': data.get('given_name'),
                             'last_name': data.get('family_name'),
                             'avatar': data.get('picture'),
@@ -43,7 +62,7 @@ def verify_social_token(provider: str, token: str):
                 else:
                     return {
                         'status': False,
-                        'message': f"Token not intended for app: aud - {data.get('aud')}, client_id - {env_config['google_client_id']}",
+                        'message': "Token not intended for app",
                         'status_code': response.status_code,
                         'data': None
                     }
@@ -55,18 +74,22 @@ def verify_social_token(provider: str, token: str):
                     'data': None
                 }
         elif provider == 'x':
-            # For X, we expect an OAuth 2.0 Access Token
             headers = {"Authorization": f"Bearer {token}"}
-            response = requests.get("https://api.twitter.com/2/users/me?user.fields=profile_image_url", headers=headers)
+            response = requests.get(
+                "https://api.twitter.com/2/users/me?user.fields=profile_image_url",
+                headers=headers,
+                timeout=SOCIAL_REQUEST_TIMEOUT,
+            )
             if response.status_code == 200:
                 data = response.json().get('data', {})
                 return {
                     'status': True,
                     'message': 'Success',
                     'status_code': response.status_code,
-                    'data':{
+                    'data': {
                         'provider_id': data.get('id'),
-                        'email': None, # v2 doesn't return email easily without special permissions
+                        'email': None,
+                        'email_verified': False,
                         'first_name': data.get('name'),
                         'last_name': None,
                         'avatar': data.get('profile_image_url'),
@@ -81,9 +104,14 @@ def verify_social_token(provider: str, token: str):
                     'data': None
                 }
         elif provider == 'facebook':
-            # Verify with Facebook Graph API
-            fb_url = f"https://graph.facebook.com/me?fields=id,name,email,first_name,last_name,picture&access_token={token}"
-            response = requests.get(fb_url)
+            response = requests.get(
+                "https://graph.facebook.com/me",
+                params={
+                    "fields": "id,name,email,first_name,last_name,picture",
+                    "access_token": token,
+                },
+                timeout=SOCIAL_REQUEST_TIMEOUT,
+            )
             if response.status_code == 200:
                 data = response.json()
                 return {
@@ -93,6 +121,7 @@ def verify_social_token(provider: str, token: str):
                     'data': {
                         'provider_id': data.get('id'),
                         'email': data.get('email'),
+                        'email_verified': bool(data.get('email')),
                         'first_name': data.get('first_name'),
                         'last_name': data.get('last_name'),
                         'avatar': data.get('picture', {}).get('data', {}).get('url'),
@@ -107,36 +136,44 @@ def verify_social_token(provider: str, token: str):
                     'data': None
                 }
         elif provider == 'apple':
-            # For Apple, token is the id_token (JWT)
             try:
-                decoded = jwt.decode(token, options={"verify_signature": False})
-                if decoded.get('aud') == env_config['apple_client_id']:
-                    return {
-                        'status': True,
-                        'message': 'Success',
-                        'status_code': 200,
-                        'data':{
-                                'provider_id': decoded.get('sub'),
-                                'email': decoded.get('email'),
-                                'first_name': None, # Apple only provides name on first login via frontend
-                                'last_name': None,
-                                'avatar': None,
-                                'meta_data': decoded
-                            }
-                    }
+                signing_key = _apple_jwk_client.get_signing_key_from_jwt(token)
+                decoded = jwt.decode(
+                    token,
+                    signing_key.key,
+                    algorithms=["RS256"],
+                    audience=env_config['apple_client_id'],
+                    issuer="https://appleid.apple.com",
+                )
+                email_verified = str(decoded.get('email_verified', '')).lower() == 'true' or decoded.get('email_verified') is True
                 return {
-                    'status': False,
-                    'message': "Apple token decryption failed",
-                    'status_code': 0,
-                    'data': None
+                    'status': True,
+                    'message': 'Success',
+                    'status_code': 200,
+                    'data': {
+                        'provider_id': decoded.get('sub'),
+                        'email': decoded.get('email'),
+                        'email_verified': email_verified,
+                        'first_name': None,
+                        'last_name': None,
+                        'avatar': None,
+                        'meta_data': decoded
+                    }
                 }
             except Exception as e:
                 return {
                     'status': False,
-                    'message': f"Social verification failed: {str(e)}",
+                    'message': f"Apple token verification failed: {str(e)}",
                     'status_code': 0,
                     'data': None
                 }
+        else:
+            return {
+                'status': False,
+                'message': f"Unsupported provider: {provider}",
+                'status_code': 0,
+                'data': None
+            }
     except Exception as e:
         return {
             'status': False,
@@ -144,7 +181,6 @@ def verify_social_token(provider: str, token: str):
             'status_code': 0,
             'data': None
         }
-    return None
 
 def register_user(db: Session, username: str = None, email: str = None, phone_number: str = None, password: str = None, first_name: str = None, last_name: str = None, is_staff: int = 0):
     country = get_country_by_code(db=db, code="NG")
@@ -156,8 +192,8 @@ def register_user(db: Session, username: str = None, email: str = None, phone_nu
             'message': validate_email['message'],
             'data': None
         }
-    username = str(username).strip().replace(" ", "")
-    processed_phone_number = process_phone_number(phone_number=phone_number, country_code=country.code_one)
+    username = username.strip().replace(" ", "") if username else None
+    processed_phone_number = process_phone_number(phone_number=phone_number, country_code=country.code_one if country else "NG")
     new_phone = None
     if processed_phone_number['status'] == True:
         new_phone = processed_phone_number['phone_number']
@@ -171,10 +207,19 @@ def register_user(db: Session, username: str = None, email: str = None, phone_nu
             'data': None,
         }
     else:
-        hashed_password = None
-        if password is not None:
-            hashed_password = auth.get_password_hash(password=password)      
-        user = create_user_with_relevant_rows(db=db, phone_number=new_phone, username=username, email=email, password=hashed_password, country_id=country.id, currency_id=currency.id, first_name=first_name, last_name=last_name, is_staff=is_staff)
+        hashed_password = auth.get_password_hash(password=password) if password is not None else _make_unusable_password()
+        user = create_user_with_relevant_rows(
+            db=db,
+            phone_number=new_phone,
+            username=username,
+            email=email,
+            password=hashed_password,
+            country_id=country.id if country else None,
+            currency_id=currency.id if currency else None,
+            first_name=first_name,
+            last_name=last_name,
+            is_staff=is_staff,
+        )
         payload = {
             'id': user.id,
             'username': user.username,
@@ -214,8 +259,8 @@ def create_just_user(db: Session, username: str = None, email: str = None, phone
             'message': validate_email['message'],
             'data': None
         }
-    username = str(username).strip().replace(" ", "")
-    processed_phone_number = process_phone_number(phone_number=phone_number, country_code=country.code_one)
+    username = username.strip().replace(" ", "") if username else None
+    processed_phone_number = process_phone_number(phone_number=phone_number, country_code=country.code_one if country else "NG")
     new_phone = None
     if processed_phone_number['status'] == True:
         new_phone = processed_phone_number['phone_number']
@@ -229,10 +274,19 @@ def create_just_user(db: Session, username: str = None, email: str = None, phone
             'data': None,
         }
     else:
-        hashed_password = None
-        if password is not None:
-            hashed_password = auth.get_password_hash(password=password)      
-        user = create_user_with_relevant_rows(db=db, phone_number=new_phone, username=username, email=email, password=hashed_password, country_id=country.id, currency_id=currency.id, first_name=first_name, last_name=last_name, is_staff=is_staff)
+        hashed_password = auth.get_password_hash(password=password) if password is not None else _make_unusable_password()
+        user = create_user_with_relevant_rows(
+            db=db,
+            phone_number=new_phone,
+            username=username,
+            email=email,
+            password=hashed_password,
+            country_id=country.id if country else None,
+            currency_id=currency.id if currency else None,
+            first_name=first_name,
+            last_name=last_name,
+            is_staff=is_staff,
+        )
         return {
             'status': True,
             'message': 'Login Success',
@@ -296,11 +350,11 @@ def login_with_email(db: Session, email: str=None, password: str=None):
                     'message': 'Login Success',
                     'data': data,
                 }
-    except Exception as e:
-        err = "Stack Trace - %s \n" % (traceback.format_exc())
+    except Exception:
+        logger.exception("Error during login_with_email")
         return {
             'status': False,
-            'message': err,
+            'message': 'An error occurred during login',
             'data': None
         }
 
@@ -309,17 +363,23 @@ def authenticate_social_user(db: Session, provider: str, token: str, email: str 
     try:
         # 0. Backend Verification
         social_auth = verify_social_token(provider=provider, token=token)
-        if social_auth['status'] == False:
-            return {'status': False, 'message': f'Invalid {provider} token, message: {social_auth['message']}; status code: {social_auth['status_code']}', 'data': None}
+        if not social_auth or social_auth.get('status') == False:
+            return {
+                'status': False,
+                'message': f"Invalid {provider} token, message: {social_auth.get('message') if social_auth else 'Unsupported provider'}; status code: {social_auth.get('status_code') if social_auth else 0}",
+                'data': None,
+            }
         social_data = social_auth['data']
         provider_id = social_data['provider_id']
-        email = social_data.get('email') or email
+        provider_email = social_data.get('email')
+        provider_email_verified = bool(social_data.get('email_verified'))
+        resolved_email = provider_email or email
         first_name = social_data['first_name']
         last_name = social_data['last_name']
         avatar = social_data['avatar']
         meta_data = social_data['meta_data']
 
-        if not email:
+        if not resolved_email:
             return {'status': False, 'message': 'Email address required for registration', 'data': None}
 
         # 1. Try to find the social account
@@ -331,38 +391,47 @@ def authenticate_social_user(db: Session, provider: str, token: str, email: str 
         
         if not user:
             # 2. Check if a user with the same email exists
-            user = get_single_user_by_email(db=db, email=email)
+            existing_user = get_single_user_by_email(db=db, email=resolved_email)
             
-            if user:
+            if existing_user:
+                # Never auto-link an existing account using an unverified/client-supplied email
+                if not provider_email or not provider_email_verified:
+                    return {
+                        'status': False,
+                        'message': 'An account with this email already exists. Please sign in with your password or verified provider.',
+                        'data': None,
+                    }
                 # Conflict Check: Ensure existing user isn't already linked to a different provider_id
-                existing_links = get_social_accounts(db=db, filters={'user_id': user.id, 'provider': provider}).all()
+                existing_links = get_social_accounts(db=db, filters={'user_id': existing_user.id, 'provider': provider}).all()
                 if existing_links and any(link.provider_id != provider_id for link in existing_links):
                     return {'status': False, 'message': f'This email is already linked to a different {provider} account', 'data': None}
+                user = existing_user
             
             if not user:
-                # 3. Create a new user if none exists
-                country = get_country_by_code(db=db, code="NG") # Default or based on request
+                # 3. Create a new user if none exists (use unusable sentinel hash to satisfy DB NOT NULL on users.password)
+                country = get_country_by_code(db=db, code="NG")
+                currency = get_currency_by_code(db=db, code="NGN")
                 user = create_user_with_relevant_rows(
-                    db=db, 
-                    email=email, 
-                    country_id=country.id if country else None, 
-                    first_name=first_name, 
-                    last_name=last_name
+                    db=db,
+                    email=resolved_email,
+                    password=_make_unusable_password(),
+                    country_id=country.id if country else None,
+                    currency_id=currency.id if currency else None,
+                    first_name=first_name,
+                    last_name=last_name,
                 )
                 
-                # If provider provided an avatar, update the profile
                 if avatar:
                     update_profile_by_user_id(db=db, user_id=user.id, values={'avatar': avatar})
             
-            # 4. Link social account if not already linked (or if social_account was missing)
             if not social_account:
                 create_social_account(
-                    db=db, 
-                    provider=provider, 
-                    provider_id=provider_id, 
-                    user_id=user.id, 
-                    email=email, 
-                    status=1, 
+                    db=db,
+                    provider=provider,
+                    provider_id=provider_id,
+                    user_id=user.id,
+                    email=resolved_email,
+                    status=1,
                     meta_data=meta_data
                 )
 
@@ -512,7 +581,7 @@ def send_email_token(db: Session, email: str=None):
     update_token_email(db=db, email=email, values={'status': 2})
     minutes = 10
     expired_at = get_next_few_minutes(minutes=minutes)
-    token = str(random.randint(100000,999999))
+    token = _generate_otp()
     create_token(db=db, email=email, token_type="email", token_value=token, status=0, expired_at=expired_at)
     e_send_token(username="Geeg User", email=email, token=token, minutes=minutes)
     return {
@@ -539,7 +608,7 @@ def send_user_email_token(db: Session, email: str=None):
         update_token_by_user_id_and_token_type(db=db, user_id=user.id, token_type="email", values={'status': 2})
         minutes = 10
         expired_at = get_next_few_minutes(minutes=minutes)
-        token = str(random.randint(100000,999999))
+        token = _generate_otp()
         create_token(db=db, user_id=user.id, email=email, token_type="email", token_value=token, status=0, expired_at=expired_at)
         e_send_token(username=user.username, email=email, token=token, minutes=minutes)
         return {
@@ -548,7 +617,7 @@ def send_user_email_token(db: Session, email: str=None):
             'code': '00',
         }
 
-def finalise_passwordless_login(db: Session, email: str=None, token_str: str=None):
+def finalise_passwordless_login(db: Session, email: str = None, token_str: str = None, fbt: str = None):
     token = get_latest_user_token_by_email_and_status(db=db, email=email, token_type="email", status=0)
     if token is None:
         return {
@@ -563,7 +632,7 @@ def finalise_passwordless_login(db: Session, email: str=None, token_str: str=Non
                 'message': 'Token already used',
                 'data': None
             }
-        if token.token_value != token_str:
+        if not token.token_value or not token_str or not hmac.compare_digest(str(token.token_value), str(token_str)):
             return {
                 'status': False,
                 'message': 'Invalid Token Value',
@@ -595,18 +664,20 @@ def finalise_passwordless_login(db: Session, email: str=None, token_str: str=Non
                 'message': 'This account has been deactivated',
                 'data': None
             }
+        # Mark OTP as used to prevent replay attacks
+        update_token(db=db, id=token.id, values={'status': 1})
         payload = {
             'id': user.id,
             'username': user.username,
             'phone_number': user.phone_number,
             'email': user.email,
         }
-        token = auth.encode_token(db=db, user=payload)
+        access_token = auth.encode_token(db=db, user=payload)
         profile = get_single_profile_by_user_id(db=db, user_id=user.id)
         wallet = get_wallet_by_user_id(db=db, user_id=user.id)
 
         data = {
-            'access_token': token,
+            'access_token': access_token,
             'user': {
                 'id': user.id,
                 'username': user.username,
@@ -644,7 +715,7 @@ def verify_email_token(db: Session, email: str=None, token_str: str=None):
                     'status': False,
                     'message': 'Token already used',
                 }
-            if token.token_value != token_str:
+            if not token.token_value or not token_str or not hmac.compare_digest(str(token.token_value), str(token_str)):
                 return {
                     'status': False,
                     'message': 'Invalid Token Value',
@@ -675,7 +746,7 @@ def email_token_just_verify(db: Session, email: str=None, token_str: str=None):
                 'status': False,
                 'message': 'Token already used',
             }
-        if token.token_value != token_str:
+        if not token.token_value or not token_str or not hmac.compare_digest(str(token.token_value), str(token_str)):
             return {
                 'status': False,
                 'message': 'Invalid Token Value',
@@ -712,7 +783,7 @@ def verify_email_password_token(db: Session, email: str=None, token_str: str=Non
                     'status': False,
                     'message': 'Token already used',
                 }
-            if token.token_value != token_str:
+            if not token.token_value or not token_str or not hmac.compare_digest(str(token.token_value), str(token_str)):
                 return {
                     'status': False,
                     'message': 'Invalid Token Value',
@@ -723,9 +794,12 @@ def verify_email_password_token(db: Session, email: str=None, token_str: str=Non
                     'status': False,
                     'message': 'Token has expired',
                 }
-            hashed_password = None
-            if password is not None:
-                hashed_password = auth.get_password_hash(password=password)
+            if not password:
+                return {
+                    'status': False,
+                    'message': 'Password cannot be empty',
+                }
+            hashed_password = auth.get_password_hash(password=password)
             update_user(db=db, id=user.id, values={
                 'password': hashed_password
             })

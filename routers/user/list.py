@@ -13,18 +13,18 @@ router = APIRouter(
 )
 
 @router.get("/", response_model=Page[UserDataModel], responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def get_all(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), username: str = Query(None), email: str = Query(None), status: int = Query(None), active: int = Query(None)):
+def get_all(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), username: str = Query(None), email: str = Query(None), status: int = Query(None), active: int = Query(None)):
     filters = {
         'user_type': 1
     }
     if username:
-        filters['name'] = username
+        filters['username'] = username
     if email:
         filters['email'] = email
-    if status:
+    if status is not None:
         filters['status'] = status
     return retrieve_users(db=db, filters=filters)
 
 @router.get("/get_single/{user_id}", response_model=UserDataResponseModel, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
-async def get_single(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), user_id: int = 0):
+def get_single(request: Request, db: Session = Depends(get_db), user=Depends(auth.auth_wrapper), user_id: int = 0):
     return retrieve_single_user(db=db, id=user_id)

@@ -21,14 +21,14 @@ class Currency(Base):
         "Project", 
         uselist=True, 
         primaryjoin="Currency.id == Project.currency_id",
-        lazy="selectin"
+        lazy="select"
     )
 
     wallets = relationship(
         "Wallet", 
         uselist=True, 
         primaryjoin="Currency.id == Wallet.currency_id",
-        lazy="selectin"
+        lazy="select"
     )
 
 
@@ -50,9 +50,10 @@ def create_currency(db: Session, name: str, symbol: str, code: str, status: int 
     return currency
 
 
-def update_currency(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Currency).filter_by(id=id).update(values)
+def update_currency(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Currency).filter_by(id=id).update(update_values)
     if commit == False:
         db.flush()
     else:
@@ -83,13 +84,14 @@ def force_delete_currency(db: Session, id: int = 0, commit: bool = False):
 
 
 def get_single_currency_by_id(db: Session, id: int = 0):
-    return db.query(Currency).filter_by(id=id).first()
+    return db.query(Currency).filter_by(id=id, deleted_at=None).first()
 
 
 def get_currency_by_code(db: Session, code: str):
     return db.query(Currency).filter_by(code=code, deleted_at=None).first()
 
-def get_currencies(db: Session, filters: Dict = {}):
+def get_currencies(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(Currency).filter(Currency.deleted_at == None)
     
     if 'name' in filters:

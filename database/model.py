@@ -38,8 +38,7 @@ def create_user_with_relevant_rows(db: Session, username: str=None, phone_number
     user_type = 1
     if is_staff == 1:
         user_type = 2
-    # user = create_user(db=db, email=email, username=username, phone_number=phone_number, password=password, user_type=user_type, status=1)
-    user = create_user(db=db, email=email, password=password, user_type=user_type, status=1)
+    user = create_user(db=db, email=email, username=username, phone_number=phone_number, password=password, user_type=user_type, status=1)
     if is_staff == 0:
         create_profile(db=db, user_id=user.id, country_id=country_id, first_name=first_name, last_name=last_name)
         create_wallet(db=db, currency_id=currency_id, user_id=user.id)

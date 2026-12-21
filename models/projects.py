@@ -33,9 +33,9 @@ class Project(Base):
     )
 
     milestones = relationship(
-        "Milestone", 
-        uselist=True, 
-        primaryjoin="Project.id == Milestone.project_id",
+        "Milestone",
+        uselist=True,
+        primaryjoin="and_(Project.id == Milestone.project_id, Milestone.deleted_at.is_(None))",
         order_by="Milestone.rank",
         lazy="selectin"
     )
@@ -80,6 +80,7 @@ def create_project(db: Session, currency_id: int, name: str, start_date: str, en
         end_date=end_date,
         description=description,
         total_fee=total_fee,
+        visibility=visibility,
         status=status,
         created_by=created_by,
         created_at=get_laravel_datetime(),
@@ -94,9 +95,10 @@ def create_project(db: Session, currency_id: int, name: str, start_date: str, en
     return project
 
 
-def update_project(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Project).filter_by(id=id).update(values)
+def update_project(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Project).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -139,8 +141,10 @@ def get_single_project_by_id(db: Session, id: int = 0):
 def get_just_single_project_by_id(db: Session, id: int = 0):
     return db.query(Project).filter_by(id=id, deleted_at=None).first()
 
-def get_projects(db: Session, filters: Dict = {}):
+def get_projects(db: Session, filters: Dict = None):
     from .users import User
+    from sqlalchemy import or_
+    filters = filters or {}
     query = db.query(Project).options(
         selectinload(Project.currency),
         selectinload(Project.wallet),
@@ -163,6 +167,25 @@ def get_projects(db: Session, filters: Dict = {}):
         
     if 'visibility' in filters:
         query = query.filter_by(visibility=filters['visibility'])
+
+    if 'visible_to_user_id' in filters:
+        uid = filters['visible_to_user_id']
+        member_ids = filters.get('visible_member_project_ids') or []
+        if member_ids:
+            query = query.filter(
+                or_(
+                    Project.visibility == 1,
+                    Project.created_by == uid,
+                    Project.id.in_(member_ids),
+                )
+            )
+        else:
+            query = query.filter(
+                or_(
+                    Project.visibility == 1,
+                    Project.created_by == uid,
+                )
+            )
         
     if 'name' in filters:
         query = query.filter(Project.name.ilike(f"%{filters['name']}%"))

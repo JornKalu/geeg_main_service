@@ -10,7 +10,7 @@ class Wallet(Base):
     __tablename__ = "wallets"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
-    currency_id = Column(BigInteger, ForeignKey("currencies.id"), unique=True)
+    currency_id = Column(BigInteger, ForeignKey("currencies.id"))
     user_id = Column(BigInteger, ForeignKey("users.id"), unique=True)
     project_id = Column(BigInteger, ForeignKey("projects.id"), unique=True)
     account_name = Column(String(255), nullable=True)
@@ -50,9 +50,10 @@ def create_wallet(db: Session, currency_id: int = None, user_id: int = None, pro
     return wallet
 
 
-def update_wallet(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Wallet).filter_by(id=id).update(values)
+def update_wallet(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Wallet).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -87,7 +88,7 @@ def get_single_wallet_by_id(db: Session, id: int, for_update: bool = False):
     Retrieves the wallet for a specific id.
     Pass for_update=True to lock the row during financial mutations.
     """
-    query = db.query(Wallet).filter_by(id=id)
+    query = db.query(Wallet).filter_by(id=id, deleted_at=None)
     
     if for_update:
         query = query.with_for_update()
@@ -115,14 +116,28 @@ def get_wallet_by_account_number(db: Session, account_number: str):
     return db.query(Wallet).filter_by(account_number=account_number, deleted_at=None).first()
 
 
-def get_wallet_by_project_id(db: Session, project_id: int):
+def get_wallet_by_project_id(db: Session, project_id: int, for_update: bool = False):
     """
     Retrieves the wallet associated with a specific project.
     """
-    return db.query(Wallet).filter_by(project_id=project_id, deleted_at=None).first()
+    query = db.query(Wallet).filter_by(project_id=project_id, deleted_at=None)
+    if for_update:
+        query = query.with_for_update()
+    return query.first()
 
 
-def get_wallets(db: Session, filters: Dict = {}):
+def get_wallet_by_external_reference(db: Session, external_reference: str, for_update: bool = False):
+    """
+    Retrieves the wallet associated with a specific external virtual account reference.
+    """
+    query = db.query(Wallet).filter_by(external_reference=external_reference, deleted_at=None)
+    if for_update:
+        query = query.with_for_update()
+    return query.first()
+
+
+def get_wallets(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(Wallet).filter(Wallet.deleted_at == None)
     
     if 'status' in filters:
