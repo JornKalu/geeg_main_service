@@ -1,5 +1,5 @@
 from typing import Dict
-from sqlalchemy import Column, String, BigInteger, Date, DateTime, desc
+from sqlalchemy import Column, String, BigInteger, Date, DateTime, DECIMAL, desc
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from database.db import Base, get_laravel_datetime
@@ -14,6 +14,10 @@ class Invoice(Base):
     phone_number = Column(String(20), nullable=True)
     reference = Column(String(100), nullable=False, unique=True)
     due_date = Column(Date, nullable=True)
+    tax_type = Column(String(30), nullable=True)
+    tax_rate = Column(DECIMAL(5, 2), nullable=True)
+    tax_amount = Column(DECIMAL(15, 2), nullable=True)
+    net_amount = Column(DECIMAL(15, 2), nullable=True)
     status = Column(String(50), default='pending') # pending, paid, overdue, cancelled
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

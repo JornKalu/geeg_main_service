@@ -1,4 +1,5 @@
 from typing import Dict, Any
+from decimal import Decimal, InvalidOperation
 from sqlalchemy import Column, String, BigInteger, SmallInteger, Text, DateTime, desc
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
@@ -36,9 +37,10 @@ def create_general_setting(db: Session, name: str, value: str = None, multi_valu
     return setting
 
 
-def update_general_setting(db: Session, id: int = 0, values: Dict = {}, commit: bool = False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(General_Setting).filter_by(id=id).update(values)
+def update_general_setting(db: Session, id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(General_Setting).filter_by(id=id).update(update_values)
     if not commit:
         db.flush()
     else:
@@ -80,7 +82,37 @@ def get_setting_value(db: Session, name: str, default: Any = None):
     return setting.multi_value if setting.multi_value is not None else setting.value
 
 
-def get_general_settings(db: Session, filters: Dict = {}):
+def get_bool_setting(db: Session, name: str, default: bool = False) -> bool:
+    val = get_setting_value(db, name=name, default=None)
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ("true", "1", "yes", "on")
+
+
+def get_int_setting(db: Session, name: str, default: int = 0) -> int:
+    val = get_setting_value(db, name=name, default=None)
+    if val is None:
+        return default
+    try:
+        return int(str(val).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def get_decimal_setting(db: Session, name: str, default: Decimal = Decimal("0.00")) -> Decimal:
+    val = get_setting_value(db, name=name, default=None)
+    if val is None:
+        return default
+    try:
+        return Decimal(str(val).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return default
+
+
+def get_general_settings(db: Session, filters: Dict = None):
+    filters = filters or {}
     query = db.query(General_Setting)
     
     if 'status' in filters:

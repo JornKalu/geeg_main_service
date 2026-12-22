@@ -37,14 +37,14 @@ def _assign_or_restore_role_user(db: Session, user_id: int, role_id: int, invite
 	elif existing.deleted_at is not None or existing.status != 1:
 		update_role_user(db=db, id=existing.id, values={'deleted_at': None, 'status': 1, 'invite_id': invite_id})
 
-def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, visibility: int = 0, team_ids: List[int] = None):
+def insert_new_project(db: Session, currency_id: int, name: str, start_date: str, end_date: str, created_by: int, total_fee: float = 0.0, description: str = None, visibility: int = 0, tag: str = None, team_ids: List[int] = None):
 	team_ids = list(dict.fromkeys(team_ids or []))
 	error = _validate_project_teams(db=db, team_ids=team_ids, user_id=created_by)
 	if error:
 		return error
 	start_date = process_date_string(date_str=start_date)
 	end_date = process_date_string(date_str=end_date)
-	project = create_project(db=db, currency_id=currency_id, name=name, start_date=start_date, end_date=end_date, created_by=created_by, total_fee=total_fee, description=description, visibility=visibility, status=1)
+	project = create_project(db=db, currency_id=currency_id, name=name, start_date=start_date, end_date=end_date, created_by=created_by, total_fee=total_fee, description=description, visibility=visibility, tag=tag, status=1)
 	create_wallet(db=db, currency_id=currency_id, project_id=project.id, status=1)
 	_attach_project_teams(db=db, project_id=project.id, team_ids=team_ids, user_id=created_by)
 	db.expire(project, ['teams'])
@@ -117,6 +117,10 @@ def update_existing_project(db: Session, id: int = 0, values: Dict = None, user_
 			'message': 'Only project creator can update project',
 		}
 	values = process_schema_dictionary(info=values or {})
+	if 'start_date' in values:
+		values['start_date'] = process_date_string(date_str=values['start_date'])
+	if 'end_date' in values:
+		values['end_date'] = process_date_string(date_str=values['end_date'])
 	if values:
 		update_project(db=db, id=id, values=values)
 	return {
@@ -166,7 +170,26 @@ def retrieve_single_project(db: Session, id: int = 0, current_user_id: int = Non
 		}
 	if current_user_id is not None and project.visibility == 0 and project.created_by != current_user_id:
 		member_project_ids = _get_user_member_project_ids(db=db, user_id=current_user_id)
-		if project.id not in member_project_ids:
+		has_access = project.id in member_project_ids
+		if not has_access:
+			# Also allow users with a pending/accepted invite to a team on this project
+			from models.invites import Invite
+			from models.projects_teams import get_teams_by_project
+			current_user = get_just_single_user_by_id(db=db, id=current_user_id)
+			team_ids = [pt.team_id for pt in get_teams_by_project(db=db, project_id=project.id)]
+			if current_user and team_ids:
+				invite_match = (
+					db.query(Invite.id)
+					.filter(
+						Invite.team_id.in_(team_ids),
+						Invite.email.ilike(current_user.email),
+						Invite.status.in_([0, 1]),
+						Invite.deleted_at.is_(None),
+					)
+					.first()
+				)
+				has_access = invite_match is not None
+		if not has_access:
 			return {
 				'status': False,
 				'message': 'Project not found',
@@ -451,7 +474,11 @@ def send_invite(db: Session, user_id: int = 0, team_id: int = 0, role_id: int = 
 		}
 	recipient_user = get_single_user_by_email(db=db, email=email)
 	recipient_user_id = recipient_user.id if recipient_user is not None else None
-	invite = create_invite(db=db, team_id=team_id, role_id=role_id, email=email, sent_by=user_id, full_name=full_name, message=message, user_id=recipient_user_id, status=0)
+	from datetime import datetime, timedelta, timezone
+	from models.general_settings import get_int_setting
+	expiry_hours = get_int_setting(db, "invite_link_expiry_hours", default=168)
+	expires_at = datetime.now(timezone.utc) + timedelta(hours=expiry_hours)
+	invite = create_invite(db=db, team_id=team_id, role_id=role_id, email=email, sent_by=user_id, full_name=full_name, message=message, user_id=recipient_user_id, status=0, expires_at=expires_at)
 	sub_title = f"You have been invited to join {team.name} as a {role.name}"
 	recipient_name = "Geeg invitee" if full_name is None else full_name
 	msg = f"You have been invited to join {team.name} as a {role.name}, login to the Geeg app or register with this email to accept the invitation."

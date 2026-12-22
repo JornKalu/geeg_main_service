@@ -95,7 +95,10 @@ def withdraw_funds(request: Request, fields: WithdrawalRequest, user=Depends(aut
         user_email=user['email'],
         bank_account_id=fields.bank_account_id,
         amount=fields.amount,
-        narration=fields.narration
+        narration=fields.narration,
+        tag=fields.tag,
+        tax_type=fields.tax_type,
+        tax_rate=fields.tax_rate,
     )
     if not result.get('status'):
         # raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=result.get('message'))

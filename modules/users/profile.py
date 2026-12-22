@@ -11,7 +11,7 @@ import json
 
 auth = AuthHandler()
 
-def update_user_profile_details(db: Session, avatar: UploadFile, banner: UploadFile, user_id: int=0, industry_id: int = None, category_id: int = None, username: str = None, first_name: str = None, other_name: str = None, last_name: str = None, gender: str = None, date_of_birth: str = None, location: str = None, bio: str = None, bvn: str = None, nin: str = None):
+def update_user_profile_details(db: Session, avatar: UploadFile, banner: UploadFile, user_id: int=0, industry_id: int = None, category_id: int = None, username: str = None, first_name: str = None, other_name: str = None, last_name: str = None, gender: str = None, date_of_birth: str = None, location: str = None, bio: str = None, bvn: str = None, nin: str = None, tin: str = None):
 	pro_values = {}
 	user_values = {}
 	# Validate fields BEFORE uploading files to Cloudinary to avoid orphaned uploads
@@ -68,6 +68,8 @@ def update_user_profile_details(db: Session, avatar: UploadFile, banner: UploadF
 		pro_values['bio'] = bio
 	if nin is not None:
 		pro_values['nin'] = nin
+	if tin is not None:
+		pro_values['tin'] = tin.strip()
 	if user_values != {}:
 		update_user(db=db, id=user_id, values=user_values)
 	if pro_values != {}:

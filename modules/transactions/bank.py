@@ -6,6 +6,7 @@ from database.model import create_bank_account, update_bank_account, delete_bank
 from modules.utils.tools import process_schema_dictionary, generate_transaction_reference
 from fastapi_pagination.ext.sqlalchemy import paginate
 from modules.external.korapay import payout_bank_transfer
+from modules.transactions.reporting import compute_tax_breakdown
 
 def insert_new_bank_account(db: Session, user_id: int, account_name: str, account_number: str, bank_name: str, bank_code: str, is_default: bool = False):
     """
@@ -125,7 +126,10 @@ def process_external_bank_transfer(
     user_email: str,
     bank_account_id: int, 
     amount: float, 
-    narration: str = None
+    narration: str = None,
+    tag: str = None,
+    tax_type: str = None,
+    tax_rate: float = None,
 ):
     """
     Handles transferring funds from a user's wallet to an external bank account.
@@ -177,10 +181,17 @@ def process_external_bank_transfer(
             commit=False
         )
 
+        tax_info = compute_tax_breakdown(db=db, gross_amount=transfer_amount, tax_type=tax_type, tax_rate=tax_rate)
+
         transaction_data = {
             'from_user_id': user_id,
             'from_wallet_id': wallet_id,
             'bank_account_id': bank_account_id,
+            'tag': tag,
+            'tax_type': tax_info['tax_type'],
+            'tax_rate': tax_info['tax_rate'],
+            'tax_amount': tax_info['tax_amount'],
+            'net_amount': tax_info['net_amount'],
             'provider': 'korapay',
             'narration': narration if narration else f"Withdrawal to {bank_account.bank_name} ({bank_account.account_number})",
             'from_wallet_previous_balance': current_balance,

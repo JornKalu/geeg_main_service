@@ -25,7 +25,10 @@ def wallet_to_wallet_transfer(payload: WalletTransferRequest, user=Depends(auth.
         from_user_id=user['id'],
         to_user_id=payload.to_user_id,
         amount=payload.amount,
-        narration=payload.narration
+        narration=payload.narration,
+        tag=payload.tag,
+        tax_type=payload.tax_type,
+        tax_rate=payload.tax_rate,
     )
     if not result.get('status'):
         raise HTTPException(
@@ -49,7 +52,8 @@ def bulk_wallet_to_wallet_transfer(payload: BulkWalletTransferRequest, user=Depe
     result = process_bulk_wallet_to_wallet_transfer(
         db,
         from_user_id=user['id'],
-        transfers=transfers_data
+        transfers=transfers_data,
+        shared_tag=payload.tag,
     )
     if not result.get('status'):
         raise HTTPException(
@@ -67,11 +71,14 @@ def bulk_project_wallet_to_wallet_transfer(payload: BulkProjectWalletTransferReq
     This operation is atomic: if any individual transfer fails, the entire bulk operation is rolled back.
     """
     transfers_data = [t.model_dump() for t in payload.transfers]
+    guest_transfers_data = [g.model_dump() for g in payload.guest_transfers]
     result = process_bulk_project_wallet_to_wallet_transfer(
         db,
         project_id=payload.project_id,
         transfers=transfers_data,
-        user_id=user['id']
+        user_id=user['id'],
+        shared_tag=payload.tag,
+        guest_transfers=guest_transfers_data,
     )
     if not result.get('status'):
         code = status.HTTP_403_FORBIDDEN if "Unauthorized" in (result.get('message') or "") else status.HTTP_400_BAD_REQUEST
@@ -100,7 +107,8 @@ def deposit_to_project_wallet(payload: ProjectWalletTransferRequest, user=Depend
         user_id=user['id'],
         project_id=payload.project_id,
         amount=payload.amount,
-        narration=payload.narration
+        narration=payload.narration,
+        tag=payload.tag,
     )
     if not result.get('status'):
         raise HTTPException(
@@ -119,7 +127,8 @@ def withdraw_from_project_wallet(payload: ProjectWalletTransferRequest, user=Dep
         user_id=user['id'],
         project_id=payload.project_id,
         amount=payload.amount,
-        narration=payload.narration
+        narration=payload.narration,
+        tag=payload.tag,
     )
     if not result.get('status'):
         raise HTTPException(

@@ -20,6 +20,7 @@ sys.path.append(BASEDIR)
 from routers import test
 from routers import seed
 from routers import webhook
+from routers import public
 from routers.miscellaneous import globe
 from routers.authentication import auth
 from routers.user import pro
@@ -42,6 +43,7 @@ app.include_router(wall.router)
 app.include_router(ban.router)
 app.include_router(trans.router)
 app.include_router(webhook.router)
+app.include_router(public.router)
 
 if os.getenv("ENABLE_DEV_ROUTES", "false").lower() == "true":
     app.include_router(test.router)

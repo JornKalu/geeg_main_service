@@ -13,7 +13,10 @@ from database.model import (
     get_single_wallet_by_id,
 )
 from models.wallets import Wallet
-from modules.external.korapay import create_virtual_bank_account
+from models.general_settings import get_decimal_setting, get_setting_value
+from models.guest_payout_claims import get_guest_claim_by_id, update_guest_payout_claim
+from modules.external.korapay import create_virtual_bank_account, payout_bank_transfer
+from modules.transactions.reporting import compute_tax_breakdown
 from modules.utils.tools import generate_transaction_reference, generate_va_reference
 
 TWO_PLACES = Decimal("0.01")
@@ -52,7 +55,7 @@ def _lock_wallets_by_user_ids(db: Session, user_ids: List[int]) -> Dict[int, Wal
     return {w.user_id: w for w in wallets}
 
 
-def process_wallet_to_wallet_transfer(db: Session, from_user_id: int, to_user_id: int, amount: float, narration: str = None):
+def process_wallet_to_wallet_transfer(db: Session, from_user_id: int, to_user_id: int, amount: float, narration: str = None, tag: str = None, tax_type: str = None, tax_rate: float = None):
     """
     Handles transferring funds from one user's wallet to another.
     """
@@ -100,11 +103,17 @@ def process_wallet_to_wallet_transfer(db: Session, from_user_id: int, to_user_id
     reference = generate_transaction_reference(tran_type="wallet_transfer")
 
     # 7. Create the transaction record
+    tax_info = compute_tax_breakdown(db=db, gross_amount=transfer_amount, tax_type=tax_type, tax_rate=tax_rate)
     transaction_data = {
         'from_user_id': from_user_id,
         'to_user_id': to_user_id,
         'from_wallet_id': sender_wallet.id,
         'to_wallet_id': receiver_wallet.id,
+        'tag': tag,
+        'tax_type': tax_info['tax_type'],
+        'tax_rate': tax_info['tax_rate'],
+        'tax_amount': tax_info['tax_amount'],
+        'net_amount': tax_info['net_amount'],
         'narration': narration,
         'from_wallet_previous_balance': from_prev_bal,
         'from_wallet_new_balance': from_new_bal,
@@ -130,7 +139,7 @@ def process_wallet_to_wallet_transfer(db: Session, from_user_id: int, to_user_id
     }
 
 
-def process_bulk_wallet_to_wallet_transfer(db: Session, from_user_id: int, transfers: List[Dict[str, Any]]):
+def process_bulk_wallet_to_wallet_transfer(db: Session, from_user_id: int, transfers: List[Dict[str, Any]], shared_tag: str = None):
     """
     Handles transferring funds from one user's wallet to multiple other users' wallets in a bulk operation.
     The entire operation is atomic: if any transfer fails, all transfers are rolled back.
@@ -152,6 +161,9 @@ def process_bulk_wallet_to_wallet_transfer(db: Session, from_user_id: int, trans
             'to_user_id': to_user_id,
             'amount': amt,
             'narration': t.get('narration'),
+            'tag': t.get('tag') or shared_tag,
+            'tax_type': t.get('tax_type'),
+            'tax_rate': t.get('tax_rate'),
             'index': i,
         })
 
@@ -200,11 +212,17 @@ def process_bulk_wallet_to_wallet_transfer(db: Session, from_user_id: int, trans
             touched_receiver_wallets[receiver_wallet.id] = receiver_wallet
 
             reference = generate_transaction_reference(tran_type="bulk_wallet_transfer")
+            tax_info = compute_tax_breakdown(db=db, gross_amount=amount, tax_type=item.get('tax_type'), tax_rate=item.get('tax_rate'))
             transaction_data = {
                 'from_user_id': from_user_id,
                 'to_user_id': to_user_id,
                 'from_wallet_id': sender_wallet.id,
                 'to_wallet_id': receiver_wallet.id,
+                'tag': item.get('tag'),
+                'tax_type': tax_info['tax_type'],
+                'tax_rate': tax_info['tax_rate'],
+                'tax_amount': tax_info['tax_amount'],
+                'net_amount': tax_info['net_amount'],
                 'narration': narration if narration else f"Bulk transfer from {from_user_id} to {to_user_id}",
                 'from_wallet_previous_balance': from_prev_bal,
                 'from_wallet_new_balance': from_new_bal,
@@ -236,20 +254,26 @@ def process_bulk_wallet_to_wallet_transfer(db: Session, from_user_id: int, trans
         return {'status': False, 'message': f'Bulk transfer failed: {str(e)}', 'data': []}
 
 
-def process_bulk_project_wallet_to_wallet_transfer(db: Session, project_id: int, transfers: List[Dict[str, Any]], user_id: int = None):
+def process_bulk_project_wallet_to_wallet_transfer(db: Session, project_id: int, transfers: List[Dict[str, Any]], user_id: int = None, shared_tag: str = None, guest_transfers: List[Dict[str, Any]] = None):
     """
-    Handles transferring funds from a project's wallet to multiple users' wallets in a bulk operation.
-    The entire operation is atomic: if any transfer fails, all transfers are rolled back.
+    Handles hybrid bulk payouts from a project's wallet:
+    - Internal wallet transfers to Geeg users (`transfers`)
+    - Direct bank payouts to ready guest claim links (`guest_transfers`)
     """
+    guest_transfers = guest_transfers or []
+    project = get_just_single_project_by_id(db=db, id=project_id)
     if user_id is not None:
-        project = get_just_single_project_by_id(db=db, id=project_id)
         if not project:
             return {'status': False, 'message': 'Project not found', 'data': None}
         if project.created_by != user_id:
             return {'status': False, 'message': 'Unauthorized: only project creator can transfer from project wallet', 'data': None}
 
-    if not transfers:
+    if not transfers and not guest_transfers:
         return {'status': False, 'message': 'No transfers provided', 'data': None}
+
+    default_tag = shared_tag or (project.tag if project else None)
+    max_guest_amount = get_decimal_setting(db, "guest_payout_max_amount", default=Decimal("500000.00"))
+    guest_fee_bearer = str(get_setting_value(db, "guest_payout_fee_bearer", default="creator")).strip().lower()
 
     parsed_transfers = []
     total_amount_to_transfer = Decimal("0.00")
@@ -263,16 +287,38 @@ def process_bulk_project_wallet_to_wallet_transfer(db: Session, project_id: int,
             'to_user_id': to_user_id,
             'amount': amt,
             'narration': t.get('narration'),
+            'tag': t.get('tag') or default_tag,
+            'tax_type': t.get('tax_type'),
+            'tax_rate': t.get('tax_rate'),
             'index': i,
         })
 
+    parsed_guests = []
+    for j, g in enumerate(guest_transfers):
+        amt = _parse_positive_amount(g['amount'])
+        if amt is None:
+            return {'status': False, 'message': f'Guest transfer amount for claim {g.get("claim_id")} must be greater than zero', 'data': None}
+        if amt > max_guest_amount:
+            return {'status': False, 'message': f'Guest payout exceeds configured maximum of {max_guest_amount}', 'data': None}
+        total_amount_to_transfer += amt
+        parsed_guests.append({
+            'claim_id': g['claim_id'],
+            'amount': amt,
+            'narration': g.get('narration'),
+            'tag': g.get('tag') or default_tag,
+            'tax_type': g.get('tax_type'),
+            'tax_rate': g.get('tax_rate'),
+            'index': j,
+        })
+
     unique_receiver_ids = sorted(set(t['to_user_id'] for t in parsed_transfers))
+    wallet_filter = (Wallet.project_id == project_id)
+    if unique_receiver_ids:
+        wallet_filter = wallet_filter | (Wallet.user_id.in_(unique_receiver_ids))
+
     involved_wallets = (
         db.query(Wallet)
-        .filter(
-            (Wallet.project_id == project_id) | (Wallet.user_id.in_(unique_receiver_ids)),
-            Wallet.deleted_at.is_(None),
-        )
+        .filter(wallet_filter, Wallet.deleted_at.is_(None))
         .order_by(Wallet.id.asc())
         .with_for_update()
         .all()
@@ -323,12 +369,19 @@ def process_bulk_project_wallet_to_wallet_transfer(db: Session, project_id: int,
             current_sender_balance = from_new_bal
             receiver_balances[receiver_wallet.id] = to_new_bal
 
+            tax_info = compute_tax_breakdown(db=db, gross_amount=amount, tax_type=item.get('tax_type'), tax_rate=item.get('tax_rate'))
             reference = generate_transaction_reference(tran_type="bulk_wallet_transfer")
             transaction_data = {
                 'from_user_id': sender_wallet.user_id,
                 'to_user_id': to_user_id,
                 'from_wallet_id': sender_wallet.id,
                 'to_wallet_id': receiver_wallet.id,
+                'project_id': project_id,
+                'tag': item.get('tag'),
+                'tax_type': tax_info['tax_type'],
+                'tax_rate': tax_info['tax_rate'],
+                'tax_amount': tax_info['tax_amount'],
+                'net_amount': tax_info['net_amount'],
                 'narration': narration if narration else f"Bulk transfer from {project_id} to {to_user_id}",
                 'from_wallet_previous_balance': from_prev_bal,
                 'from_wallet_new_balance': from_new_bal,
@@ -348,9 +401,73 @@ def process_bulk_project_wallet_to_wallet_transfer(db: Session, project_id: int,
             )
             results.append({'status': True, 'message': 'Transfer successful', 'data': transaction, 'transfer_index': i})
 
+        staged_guests = []
+        for g in parsed_guests:
+            claim = get_guest_claim_by_id(db=db, id=g['claim_id'], for_update=True)
+            if not claim or claim.project_id != project_id:
+                raise ValueError(f"Guest claim {g['claim_id']} not found for this project")
+            if claim.status != 1 or not claim.account_number or not claim.bank_code:
+                raise ValueError(f"Guest claim {g['claim_id']} is not ready for payout")
+
+            amount = g['amount']
+            from_prev_bal = current_sender_balance
+            from_new_bal = current_sender_balance - amount
+            current_sender_balance = from_new_bal
+
+            tax_info = compute_tax_breakdown(db=db, gross_amount=amount, tax_type=g.get('tax_type'), tax_rate=g.get('tax_rate'))
+            reference = generate_transaction_reference(tran_type="external_transfer")
+            tx = create_transaction(
+                db=db,
+                transaction_type='external_transfer',
+                reference=reference,
+                amount=amount,
+                total_amount=amount,
+                values={
+                    'from_user_id': user_id,
+                    'from_wallet_id': sender_wallet.id,
+                    'project_id': project_id,
+                    'tag': g.get('tag'),
+                    'tax_type': tax_info['tax_type'],
+                    'tax_rate': tax_info['tax_rate'],
+                    'tax_amount': tax_info['tax_amount'],
+                    'net_amount': tax_info['net_amount'],
+                    'provider': 'korapay',
+                    'external_account_name': claim.account_name,
+                    'external_account_number': claim.account_number,
+                    'external_bank_name': claim.bank_name,
+                    'narration': g.get('narration') or f"Guest payout for project {project_id} ({claim.account_name})",
+                    'from_wallet_previous_balance': from_prev_bal,
+                    'from_wallet_new_balance': from_new_bal,
+                    'status': 0,
+                    'meta_data': {'guest_claim_id': claim.id, 'fee_bearer': guest_fee_bearer},
+                },
+                commit=False,
+            )
+            update_guest_payout_claim(db=db, id=claim.id, values={'status': 2}, commit=False)
+            staged_guests.append((claim, tx, amount, g['index']))
+
         update_wallet(db, id=sender_wallet.id, values={'balance': current_sender_balance}, commit=False)
         for wallet_id, final_bal in receiver_balances.items():
             update_wallet(db, id=wallet_id, values={'balance': final_bal}, commit=False)
+
+        for claim, tx, amount, idx in staged_guests:
+            payout_res = payout_bank_transfer(
+                amount=float(amount),
+                reference=tx.reference,
+                bank_code=claim.bank_code,
+                account_number=claim.account_number,
+                customer_email=claim.guest_email or "guest@geeg.app",
+                customer_name=claim.account_name or claim.guest_name or "Geeg Guest",
+                narration=tx.narration or "Geeg Guest Payout",
+            )
+            results.append({
+                'status': True,
+                'message': 'Guest payout initiated',
+                'data': tx,
+                'guest_claim_id': claim.id,
+                'provider_response': payout_res.get('status'),
+                'transfer_index': idx,
+            })
 
         return {'status': True, 'message': 'All bulk transfers processed successfully', 'data': results}
 
@@ -497,7 +614,7 @@ def _lock_user_and_project_wallets(db: Session, user_id: int, project_id: int):
     return user_wallet, project_wallet
 
 
-def transfer_funds_to_project_wallet(db: Session, user_id: int, project_id: int, amount: float, narration: str = None):
+def transfer_funds_to_project_wallet(db: Session, user_id: int, project_id: int, amount: float, narration: str = None, tag: str = None):
     """
     Transfers funds from a user's personal wallet to a project's wallet.
     """
@@ -543,6 +660,8 @@ def transfer_funds_to_project_wallet(db: Session, user_id: int, project_id: int,
         'to_user_id': None,
         'from_wallet_id': user_wallet.id,
         'to_wallet_id': project_wallet.id,
+        'project_id': project_id,
+        'tag': tag or project.tag,
         'narration': narration if narration else f"Transfer to Project {project_id}",
         'from_wallet_previous_balance': user_prev_bal,
         'from_wallet_new_balance': user_new_bal,
@@ -568,7 +687,7 @@ def transfer_funds_to_project_wallet(db: Session, user_id: int, project_id: int,
     }
 
 
-def transfer_funds_from_project_wallet(db: Session, user_id: int, project_id: int, amount: float, narration: str = None):
+def transfer_funds_from_project_wallet(db: Session, user_id: int, project_id: int, amount: float, narration: str = None, tag: str = None):
     """
     Transfers funds from a project's wallet to a user's personal wallet.
     """
@@ -614,6 +733,8 @@ def transfer_funds_from_project_wallet(db: Session, user_id: int, project_id: in
         'to_user_id': user_id,
         'from_wallet_id': project_wallet.id,
         'to_wallet_id': user_wallet.id,
+        'project_id': project_id,
+        'tag': tag or project.tag,
         'narration': narration if narration else f"Withdrawal from Project {project_id}",
         'from_wallet_previous_balance': project_prev_bal,
         'from_wallet_new_balance': project_new_bal,

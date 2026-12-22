@@ -1,5 +1,7 @@
 from modules.projects.manage import insert_new_role, insert_multiple_new_role, update_existing_role, delete_existing_role, retrieve_roles, retrieve_single_role, add_user_to_role, send_invite, accept_invite, reject_invite, delete_existing_invite, retrieve_invites, retrieve_single_invite
+from modules.projects.lifecycle import accept_invite_by_token
 from database.schema import RoleModel, CreateRoleModel, UpdateRoleModel, RoleResponseModel, AddUserToRoleModel, InviteModel, InviteResponseModel, SendInviteModel, AcceptInviteModel, RejectInviteModel, CreateMultipleRoleModel, MultipleRoleResponseModel
+from schemas.proj import AcceptInviteByTokenModel
 from typing import Optional
 from fastapi import APIRouter, Request, Depends, Query, BackgroundTasks
 from fastapi_pagination import Page
@@ -102,6 +104,10 @@ def invites_send(request: Request, fields: SendInviteModel, background_tasks: Ba
 def invites_accept(request: Request, fields: AcceptInviteModel, background_tasks: BackgroundTasks, user=Depends(auth.auth_wrapper), db: Session = Depends(get_db)):
     req = accept_invite(db=db, user_id=user['id'], invite_id=fields.invite_id, background_tasks=background_tasks)
     return req
+
+@router.post("/invites/accept-by-token", response_model=PlainResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
+def invites_accept_by_token(request: Request, fields: AcceptInviteByTokenModel, background_tasks: BackgroundTasks, user=Depends(auth.auth_wrapper), db: Session = Depends(get_db)):
+    return accept_invite_by_token(db=db, token=fields.token, user_id=user['id'], background_tasks=background_tasks)
 
 @router.post("/invites/reject", response_model=PlainResponse, responses={404: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}})
 def invites_reject(request: Request, fields: RejectInviteModel, background_tasks: BackgroundTasks, user=Depends(auth.auth_wrapper), db: Session = Depends(get_db)):

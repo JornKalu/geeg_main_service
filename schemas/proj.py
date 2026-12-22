@@ -67,6 +67,7 @@ class ProjectModel(BaseModel):
 	start_date: Optional[datetime] = None
 	end_date: Optional[datetime] = None
 	total_fee: Optional[float] = None
+	tag: Optional[str] = None
 	status: Optional[int] = None
 	visibility: Optional[int] = None
 	created_by: Optional[int] = None
@@ -104,6 +105,7 @@ class CreateProjectModel(BaseModel):
 	total_fee: float
 	description: Optional[str] = None
 	visibility: Optional[int] = 0
+	tag: Optional[str] = None
 
 	class Config:
 		from_attributes = True
@@ -113,6 +115,9 @@ class UpdateProjectModel(BaseModel):
 	total_fee: Optional[float] = None
 	description: Optional[str] = None
 	visibility: Optional[int] = None
+	tag: Optional[str] = None
+	start_date: Optional[str] = None
+	end_date: Optional[str] = None
 
 	class Config:
 		from_attributes = True
@@ -216,6 +221,8 @@ class InviteModel(BaseModel):
 	email: Optional[str] = None
 	full_name: Optional[str] = None
 	message: Optional[str] = None
+	token: Optional[str] = None
+	expires_at: Optional[datetime] = None
 	status: Optional[int] = None
 	sent_by: Optional[int] = None
 	created_at: Optional[datetime] = None
@@ -271,5 +278,97 @@ class TeamResponseModel(BaseModel):
 	status: bool
 	message: str
 	data: Optional[TeamModel] = None
+
+	model_config = {'from_attributes': True}
+
+
+class CreatePokeModel(BaseModel):
+	role_id: PositiveInt
+	message: Optional[str] = None
+
+
+class RespondPokeModel(BaseModel):
+	action: str = Field(..., pattern="^(approve|decline)$")
+
+
+class PokeModel(BaseModel):
+	id: int
+	project_id: int
+	role_id: int
+	user_id: int
+	message: Optional[str] = None
+	status: int
+	created_at: Optional[datetime] = None
+	user: Optional[UserMainModel] = None
+	role: Optional[RoleModel] = None
+
+	model_config = {'from_attributes': True}
+
+
+class PokeResponseModel(BaseModel):
+	status: bool
+	message: str
+	data: Optional[PokeModel] = None
+
+	model_config = {'from_attributes': True}
+
+
+class ReuseProjectModel(BaseModel):
+	name: Optional[str] = None
+	description: Optional[str] = None
+	start_date: Optional[str] = None
+	end_date: Optional[str] = None
+	total_fee: Optional[float] = None
+	visibility: Optional[int] = None
+	tag: Optional[str] = None
+	roles: Optional[List[CreateTeamRoleModel]] = None
+	carry_over_user_ids: List[PositiveInt] = Field(default_factory=list)
+
+
+class AcceptInviteByTokenModel(BaseModel):
+	token: str = Field(..., min_length=1)
+
+
+class CreateGuestClaimModel(BaseModel):
+	team_id: PositiveInt
+	role_id: PositiveInt
+	guest_name: Optional[str] = None
+	guest_email: Optional[EmailStr] = None
+	guest_phone: Optional[str] = None
+
+
+class SubmitGuestBankDetailsModel(BaseModel):
+	bank_code: str = Field(..., min_length=1)
+	bank_name: str = Field(..., min_length=1)
+	account_number: str = Field(..., min_length=1)
+	guest_name: Optional[str] = None
+	guest_email: Optional[EmailStr] = None
+	guest_phone: Optional[str] = None
+
+
+class GuestClaimModel(BaseModel):
+	id: int
+	project_id: int
+	team_id: int
+	role_id: int
+	claim_token: str
+	guest_name: Optional[str] = None
+	guest_email: Optional[str] = None
+	guest_phone: Optional[str] = None
+	bank_code: Optional[str] = None
+	bank_name: Optional[str] = None
+	account_number: Optional[str] = None
+	account_name: Optional[str] = None
+	status: int
+	expires_at: Optional[datetime] = None
+	created_at: Optional[datetime] = None
+
+	model_config = {'from_attributes': True}
+
+
+class GuestClaimResponseModel(BaseModel):
+	status: bool
+	message: str
+	data: Optional[GuestClaimModel] = None
 
 	model_config = {'from_attributes': True}

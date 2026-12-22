@@ -1,3 +1,4 @@
+import secrets
 from typing import Dict
 from sqlalchemy import Column, String, BigInteger, Text, DateTime, desc, SmallInteger
 from sqlalchemy.orm import Session, joinedload, selectinload, relationship
@@ -16,6 +17,8 @@ class Invite(Base):
     email = Column(String(255), nullable=False)
     full_name = Column(String(150), nullable=True)
     message = Column(Text, nullable=True)
+    token = Column(String(100), nullable=True, unique=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
     status = Column(SmallInteger, default=0) # 0=pending, 1=accepted, 2=rejected
     sent_by = Column(BigInteger, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -30,7 +33,7 @@ class Invite(Base):
     )
 
 
-def create_invite(db: Session, team_id: int, role_id: int, email: str, sent_by: int, full_name: str = None, message: str = None, user_id: int = None, status: int = 0, commit: bool = False):
+def create_invite(db: Session, team_id: int, role_id: int, email: str, sent_by: int, full_name: str = None, message: str = None, user_id: int = None, status: int = 0, token: str = None, expires_at=None, commit: bool = False):
     invite = Invite(
         user_id=user_id,
         team_id=team_id,
@@ -38,6 +41,8 @@ def create_invite(db: Session, team_id: int, role_id: int, email: str, sent_by: 
         email=email,
         full_name=full_name,
         message=message,
+        token=token or secrets.token_urlsafe(24),
+        expires_at=expires_at,
         status=status,
         sent_by=sent_by,
         created_at=get_laravel_datetime(),
@@ -90,6 +95,15 @@ def get_single_invite_by_id(db: Session, id: int = 0):
 
 def get_just_single_invite_by_id(db: Session, id: int = 0):
     return db.query(Invite).filter_by(id=id, deleted_at=None).first()
+
+
+def get_invite_by_token(db: Session, token: str):
+    return (
+        db.query(Invite)
+        .options(selectinload(Invite.team), selectinload(Invite.role))
+        .filter_by(token=token, deleted_at=None)
+        .first()
+    )
 
 def get_invites(db: Session, filters: Dict = None):
     filters = filters or {}

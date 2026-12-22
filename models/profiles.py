@@ -22,6 +22,7 @@ class Profile(Base):
     location = Column(String(255), nullable=True)
     nin = Column(String(255), nullable=True)
     bvn = Column(String(255), nullable=True)
+    tin = Column(String(100), nullable=True)
     bio = Column(Text, nullable=True)
     avatar = Column(String(500), nullable=True)
     banner = Column(String(500), nullable=True)
@@ -60,9 +61,10 @@ def update_profile(db: Session, id: int = 0, values: Dict = {}, commit: bool = F
         db.commit()
     return True
 
-def update_profile_by_user_id(db: Session, user_id: int=0, values: Dict={}, commit: bool=False):
-    values['updated_at'] = get_laravel_datetime()
-    db.query(Profile).filter_by(user_id = user_id).update(values)
+def update_profile_by_user_id(db: Session, user_id: int = 0, values: Dict = None, commit: bool = False):
+    update_values = dict(values) if values else {}
+    update_values['updated_at'] = get_laravel_datetime()
+    db.query(Profile).filter_by(user_id=user_id).update(update_values)
     if commit == False:
         db.flush()
     else:

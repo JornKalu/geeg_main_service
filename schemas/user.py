@@ -20,6 +20,7 @@ class ProfileModel(BaseModel):
     bio: Optional[str] = None
     nin: Optional[str] = None
     bvn: Optional[str] = None
+    tin: Optional[str] = None
     
     class Config:
         orm_mode = True

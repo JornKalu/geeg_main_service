@@ -8,6 +8,9 @@ class WalletTransferRequest(BaseModel):
     to_user_id: int = Field(..., description="The ID of the recipient")
     amount: float = Field(..., gt=0, description="Amount to transfer")
     narration: Optional[str] = Field(None, description="Optional description for the transfer")
+    tag: Optional[str] = Field(None, description="Optional expense/trail tag e.g. LIVE RECORDING")
+    tax_type: Optional[str] = Field(None, description="Optional tax type e.g. wht, vat")
+    tax_rate: Optional[float] = Field(None, ge=0, le=100, description="Optional tax rate percentage")
 
 class GenerateVirtualAccountRequest(BaseModel):
     wallet_id: int = Field(..., description="The ID of the wallet to generate an account for")
@@ -28,6 +31,12 @@ class TransactionModel(BaseModel):
     to_wallet_id: Optional[int] = None
     invoice_id: Optional[int] = None
     bank_account_id: Optional[int] = None
+    project_id: Optional[int] = None
+    tag: Optional[str] = None
+    tax_type: Optional[str] = None
+    tax_rate: Optional[Decimal] = None
+    tax_amount: Optional[Decimal] = None
+    net_amount: Optional[Decimal] = None
     provider: Optional[str] = None
     transaction_type: Optional[str] = None
     reference: Optional[str] = None
@@ -79,19 +88,34 @@ class ProjectWalletTransferRequest(BaseModel):
     project_id: int = Field(..., description="The ID of the project wallet")
     amount: float = Field(..., gt=0, description="Amount to transfer")
     narration: Optional[str] = Field(None, description="Optional description for the transfer")
+    tag: Optional[str] = Field(None, description="Optional expense/trail tag")
 
 class BulkWalletTransferItem(BaseModel):
     to_user_id: int = Field(..., description="The ID of the recipient")
     amount: float = Field(..., gt=0, description="Amount to transfer")
     narration: Optional[str] = Field(None, description="Optional description for the transfer")
+    tag: Optional[str] = Field(None, description="Optional expense/trail tag")
+    tax_type: Optional[str] = Field(None, description="Optional tax type e.g. wht, vat")
+    tax_rate: Optional[float] = Field(None, ge=0, le=100, description="Optional tax rate percentage")
+
+class GuestTransferItem(BaseModel):
+    claim_id: int = Field(..., description="ID of a ready guest payout claim")
+    amount: float = Field(..., gt=0, description="Amount to pay out")
+    narration: Optional[str] = Field(None, description="Optional description")
+    tag: Optional[str] = Field(None, description="Optional expense/trail tag")
+    tax_type: Optional[str] = Field(None, description="Optional tax type e.g. wht, vat")
+    tax_rate: Optional[float] = Field(None, ge=0, le=100, description="Optional tax rate percentage")
 
 class BulkWalletTransferRequest(BaseModel):
     from_user_id: int = Field(..., description="The ID of the sender for all transfers")
     transfers: List[BulkWalletTransferItem] = Field(..., min_length=1, description="List of individual transfers")
+    tag: Optional[str] = Field(None, description="Optional shared tag applied to transfers without an item tag")
 
 class BulkProjectWalletTransferRequest(BaseModel):
     project_id: int = Field(..., description="The ID of the project for all transfers")
-    transfers: List[BulkWalletTransferItem] = Field(..., min_length=1, description="List of individual transfers")
+    transfers: List[BulkWalletTransferItem] = Field(default_factory=list, description="List of internal wallet transfers")
+    guest_transfers: List[GuestTransferItem] = Field(default_factory=list, description="Optional list of guest bank payouts")
+    tag: Optional[str] = Field(None, description="Optional shared tag applied to transfers without an item tag")
 
 class BankAccountModel(BaseModel):
     id: int
@@ -143,6 +167,9 @@ class WithdrawalRequest(BaseModel):
     bank_account_id: int = Field(..., description="The ID of the saved bank account to transfer to")
     amount: float = Field(..., gt=0, description="Amount to transfer")
     narration: Optional[str] = Field(None, description="Optional description for the transfer")
+    tag: Optional[str] = Field(None, description="Optional expense/trail tag")
+    tax_type: Optional[str] = Field(None, description="Optional tax type e.g. wht, vat")
+    tax_rate: Optional[float] = Field(None, ge=0, le=100, description="Optional tax rate percentage")
 
     class Config:
         orm_mode = True

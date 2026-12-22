@@ -16,6 +16,12 @@ class Transaction(Base):
     to_wallet_id = Column(BigInteger, nullable=True)
     invoice_id = Column(BigInteger, nullable=True)
     bank_account_id = Column(BigInteger, nullable=True)
+    project_id = Column(BigInteger, nullable=True)
+    tag = Column(String(100), nullable=True)
+    tax_type = Column(String(30), nullable=True)
+    tax_rate = Column(DECIMAL(5, 2), nullable=True)
+    tax_amount = Column(DECIMAL(15, 2), nullable=True)
+    net_amount = Column(DECIMAL(15, 2), nullable=True)
     provider = Column(String(50), nullable=True)
     transaction_type = Column(String(30), nullable=False) # wallet_transfer, external_transfer, invoice_payment, deposit
     reference = Column(String(100), nullable=False, unique=True)
@@ -144,9 +150,43 @@ def get_transactions(db: Session, filters: Dict = None):
         query = query.filter_by(bank_account_id=filters['bank_account_id'])
         
     if 'user_id' in filters:
-        query = query.filter(or_(Transaction.from_user_id == filters['user_id'], Transaction.to_user_id == filters['user_id']))
+        user_wallet_ids = filters.get('owner_project_wallet_ids') or []
+        if user_wallet_ids:
+            query = query.filter(
+                or_(
+                    Transaction.from_user_id == filters['user_id'],
+                    Transaction.to_user_id == filters['user_id'],
+                    Transaction.from_wallet_id.in_(user_wallet_ids),
+                    Transaction.to_wallet_id.in_(user_wallet_ids),
+                )
+            )
+        else:
+            query = query.filter(or_(Transaction.from_user_id == filters['user_id'], Transaction.to_user_id == filters['user_id']))
         
     if 'wallet_id' in filters:
         query = query.filter(or_(Transaction.from_wallet_id == filters['wallet_id'], Transaction.to_wallet_id == filters['wallet_id']))
+
+    if 'project_id' in filters:
+        query = query.filter_by(project_id=filters['project_id'])
+
+    if 'tag' in filters:
+        query = query.filter(func.lower(Transaction.tag) == str(filters['tag']).strip().lower())
+
+    if 'search' in filters:
+        term = f"%{filters['search']}%"
+        query = query.filter(
+            or_(
+                Transaction.narration.ilike(term),
+                Transaction.reference.ilike(term),
+                Transaction.external_account_name.ilike(term),
+                Transaction.tag.ilike(term),
+            )
+        )
+
+    if 'from_date' in filters:
+        query = query.filter(Transaction.created_at >= filters['from_date'])
+
+    if 'to_date' in filters:
+        query = query.filter(Transaction.created_at <= filters['to_date'])
         
     return query.order_by(desc(Transaction.created_at))
