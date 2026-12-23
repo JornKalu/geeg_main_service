@@ -104,10 +104,65 @@ def get_notification_string(title: str = None, sub_title: str = None, recipient_
     return html
 
 
+def send_to_resend(subject: str = None, recipients: str = None, text: str = None, html: str = None, attachments: List = None):
+    api_key = config.get('resend_api_key')
+    if not api_key:
+        logger.error("RESEND_API_KEY is not configured")
+        return {"status": False, "message": "RESEND_API_KEY is not configured", "data": None}
+
+    from_addr = config.get('resend_from')
+    if not from_addr:
+        from_name = config.get('resend_from_name') or 'Geeg'
+        from_email = config.get('resend_from_email') or ''
+        from_addr = f"{from_name} <{from_email}>" if from_email else ""
+
+    if not from_addr:
+        logger.error("RESEND sender address is not configured")
+        return {"status": False, "message": "Resend sender address is not configured", "data": None}
+
+    to_list = recipients if isinstance(recipients, list) else [recipients]
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    data = {
+        "from": from_addr,
+        "to": to_list,
+        "subject": subject or "",
+        "text": text or "",
+        "html": html or "",
+    }
+    if attachments:
+        data["attachments"] = attachments
+
+    try:
+        response = requests.post("https://api.resend.com/emails", headers=headers, json=data, timeout=EMAIL_TIMEOUT)
+        try:
+            resp_json = response.json()
+        except ValueError:
+            resp_json = {"message": response.text}
+
+        if 200 <= response.status_code < 300 and resp_json.get("id"):
+            return {"status": True, "message": "Success", "data": resp_json}
+
+        logger.error("Resend API error (%s): %s", response.status_code, resp_json)
+        return {
+            "status": False,
+            "status_code": response.status_code,
+            "message": resp_json.get("message") or "Failed to send email via Resend",
+            "data": resp_json,
+        }
+    except requests.RequestException as e:
+        logger.exception("Resend request failed")
+        return {"status": False, "message": str(e), "data": None}
+
+
 def send_email(subject: str = None, recipients: str = None, recipient_name: str = None, title: str = None, sub_title: str = None, body: str = None, foot: str = None, attachments: List = None):
     text = f"{title or ''}\n{body or ''}\n{foot or ''}"
     html = get_notification_string(title=title, sub_title=sub_title, recipient_name=recipient_name, body=body, foot=foot)
-    return send_to_smtp2go(subject=subject, recipients=recipients, text=text, html=html, attachments=attachments)
+    return send_to_resend(subject=subject, recipients=recipients, text=text, html=html, attachments=attachments)
+    # return send_to_smtp2go(subject=subject, recipients=recipients, text=text, html=html, attachments=attachments)
+    # return send_to_mailtrap(subject=subject, recipient=recipients, text=text, html=html, attachments=attachments)
 
 
 def e_send_token(username: str = None, email: str = None, token: str = None, minutes: int = 0):

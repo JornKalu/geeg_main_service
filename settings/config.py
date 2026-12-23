@@ -5,6 +5,8 @@ import os
 current_dir = os.path.dirname(os.path.abspath(__file__))
 base_dir = os.path.abspath(os.path.join(current_dir, "../../"))
 path = os.path.join(base_dir, "configs", ".env")
+if not os.path.exists(path):
+    path = os.path.join(current_dir, ".env")
 
 load_dotenv(path)
 
@@ -27,6 +29,14 @@ def load_env_config():
         'smtp2go_key': os.getenv('SMTP2GO_KEY'),
         'smtp2go_name': os.getenv('SMTP2GO_NAME'),
         'smtp2go_address': os.getenv('SMTP2GO_ADDRESS'),
+        'resend_api_key': os.getenv('RESEND_API_KEY'),
+        'resend_from': os.getenv('RESEND_FROM'),
+        'resend_from_name': os.getenv('RESEND_FROM_NAME'),
+        'resend_from_email': os.getenv('RESEND_FROM_EMAIL'),
+        'resend_smtp_host': os.getenv('RESEND_SMTP_HOST'),
+        'resend_smtp_port': os.getenv('RESEND_SMTP_PORT'),
+        'resend_smtp_username': os.getenv('RESEND_SMTP_USERNAME'),
+        'resend_smtp_password': os.getenv('RESEND_SMTP_PASSWORD'),
         'geocode_url': os.getenv('GEOCODE_URL'),
         'geocode_key': os.getenv('GEOCODE_KEY'),
         'korapay_secret_key': os.getenv('KORAPAY_SECRET_KEY'),

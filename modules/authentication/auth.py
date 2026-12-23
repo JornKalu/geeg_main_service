@@ -583,7 +583,13 @@ def send_email_token(db: Session, email: str=None):
     expired_at = get_next_few_minutes(minutes=minutes)
     token = _generate_otp()
     create_token(db=db, email=email, token_type="email", token_value=token, status=0, expired_at=expired_at)
-    e_send_token(username="Geeg User", email=email, token=token, minutes=minutes)
+    email_res = e_send_token(username="Geeg User", email=email, token=token, minutes=minutes)
+    if isinstance(email_res, dict) and email_res.get('status') is False:
+        logger.error("Failed to send token email to %s: %s", email, email_res.get('message'))
+        return {
+            'status': False,
+            'message': email_res.get('message') or 'Failed to send token email',
+        }
     return {
         'status': True,
         'message': 'Success',
@@ -610,7 +616,14 @@ def send_user_email_token(db: Session, email: str=None):
         expired_at = get_next_few_minutes(minutes=minutes)
         token = _generate_otp()
         create_token(db=db, user_id=user.id, email=email, token_type="email", token_value=token, status=0, expired_at=expired_at)
-        e_send_token(username=user.username, email=email, token=token, minutes=minutes)
+        email_res = e_send_token(username=user.username, email=email, token=token, minutes=minutes)
+        if isinstance(email_res, dict) and email_res.get('status') is False:
+            logger.error("Failed to send user token email to %s: %s", email, email_res.get('message'))
+            return {
+                'status': False,
+                'message': email_res.get('message') or 'Failed to send token email',
+                'code': '03',
+            }
         return {
             'status': True,
             'message': 'Success',
